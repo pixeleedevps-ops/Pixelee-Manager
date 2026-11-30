@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { Mail, Lock, User, ArrowRight, AlertCircle, Info } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { Button, Input, Field } from '../components/ui';
+import { getLoginRecaptchaToken } from '../lib/recaptchaEnterprise';
 
 export default function Login() {
   const { login, signup, applySession, authError } = useAuth();
@@ -22,7 +23,8 @@ export default function Login() {
     setNotice('');
     try {
       if (mode === 'login') {
-        await login(email, password);
+        const captchaToken = await getLoginRecaptchaToken();
+        await login(email, password, captchaToken);
         navigate('/');
       } else {
         const r = await signup(email, password, fullName);

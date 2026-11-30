@@ -28,6 +28,14 @@ export const config = {
   supabaseUrl: (process.env.SUPABASE_URL || '').replace(/\/$/, ''),
   supabaseKey: process.env.SUPABASE_PUBLISHABLE_KEY || process.env.SUPABASE_ANON_KEY || '',
 
+  recaptchaEnabled: process.env.RECAPTCHA_ENABLED === 'true',
+  recaptchaProjectId: process.env.GOOGLE_CLOUD_PROJECT_ID || '',
+  recaptchaSiteKey: process.env.RECAPTCHA_ENTERPRISE_SITE_KEY || '',
+  recaptchaApiKey: process.env.RECAPTCHA_ENTERPRISE_API_KEY || '',
+  recaptchaHostnames: (process.env.RECAPTCHA_ALLOWED_HOSTNAMES || '')
+    .split(',').map((host) => host.trim().toLowerCase()).filter(Boolean),
+  recaptchaMinScore: Math.min(1, Math.max(0, Number(process.env.RECAPTCHA_MIN_SCORE) || 0.5)),
+
   // El registro público y la confirmación automática requieren habilitación explícita.
   allowSignup: process.env.ALLOW_SIGNUP === 'true',
   autoConfirmSignup: process.env.AUTO_CONFIRM_SIGNUP === 'true',

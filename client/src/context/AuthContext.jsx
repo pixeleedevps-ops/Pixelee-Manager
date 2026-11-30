@@ -78,8 +78,8 @@ export function AuthProvider({ children }) {
     return data.user;
   };
 
-  const login = async (email, password) => {
-    const data = await api('/auth/login', { method: 'POST', body: { email, password } });
+  const login = async (email, password, captchaToken) => {
+    const data = await api('/auth/login', { method: 'POST', body: { email, password, captchaToken } });
     return applySession(data);
   };
 
