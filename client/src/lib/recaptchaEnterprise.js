@@ -7,17 +7,23 @@ function loadEnterprise() {
   if (scriptLoading) return scriptLoading;
 
   scriptLoading = new Promise((resolve, reject) => {
-    const script = document.createElement('script');
-    script.src = `https://www.google.com/recaptcha/enterprise.js?render=${encodeURIComponent(siteKey)}`;
-    script.async = true;
-    script.defer = true;
-    script.dataset.recaptchaEnterprise = 'true';
-    script.onload = () => resolve(window.grecaptcha);
-    script.onerror = () => {
-      scriptLoading = null;
-      reject(new Error('No se pudo cargar la verificación antirrobots. Revisa tu conexión e intenta de nuevo.'));
+    const hosts = ['www.google.com', 'www.recaptcha.net'];
+    const loadFrom = (index) => {
+      const script = document.createElement('script');
+      script.src = `https://${hosts[index]}/recaptcha/enterprise.js?render=${encodeURIComponent(siteKey)}`;
+      script.async = true;
+      script.defer = true;
+      script.dataset.recaptchaEnterprise = 'true';
+      script.onload = () => resolve(window.grecaptcha);
+      script.onerror = () => {
+        script.remove();
+        if (index + 1 < hosts.length) return loadFrom(index + 1);
+        scriptLoading = null;
+        reject(new Error('No se pudo cargar la verificación antirrobots. Revisa tu conexión e intenta de nuevo.'));
+      };
+      document.head.appendChild(script);
     };
-    document.head.appendChild(script);
+    loadFrom(0);
   });
 
   return scriptLoading;
