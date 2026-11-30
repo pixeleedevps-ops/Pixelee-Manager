@@ -1,0 +1,7 @@
+{
+  "event": {
+    "token": "REEMPLAZAR_CON_TOKEN_RECAPTCHA",
+    "expectedAction": "LOGIN",
+    "siteKey": "6LfaZDouAAAAAO6Lu7CfW1d634l29-hpZ3QixBkp"
+  }
+}

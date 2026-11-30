@@ -6,6 +6,7 @@ import {
 import { permissionsFor, ROLE_LABELS, clearAuthCache } from '../middleware/auth.js';
 import { findAuthUserByEmail, createLocalAuthUser } from '../services/authAdmin.js';
 import { clearLoginFailures, recordLoginFailure } from '../middleware/loginRateLimit.js';
+import { verifyLoginRecaptcha } from '../services/recaptchaEnterprise.js';
 
 /**
  * Garantiza que un usuario de Supabase Auth tenga su perfil en public.perfiles.
@@ -51,9 +52,13 @@ function publicUser(profile, authEmail) {
 
 /** POST /api/auth/login */
 export async function login(req, res) {
-  const { email, password } = req.body || {};
+  const { email, password, captchaToken } = req.body || {};
   if (!email || !password) {
     return res.status(400).json({ error: 'Correo y contraseña son obligatorios.' });
+  }
+  if (!await verifyLoginRecaptcha(captchaToken, req.hostname)) {
+    recordLoginFailure(req.loginAttemptKey);
+    return res.status(403).json({ error: 'No se pudo validar la protección antirrobots. Intenta de nuevo.' });
   }
   let session;
   try {
