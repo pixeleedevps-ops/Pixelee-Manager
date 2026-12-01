@@ -40,7 +40,12 @@ export default function Login() {
         }
       }
     } catch (err) {
-      setError(err.message + (err.details?.length ? ` — ${err.details.join(' · ')}` : ''));
+      const diagnostic = [err.code, err.requestId && `Referencia: ${err.requestId}`].filter(Boolean).join(' · ');
+      setError([
+        err.message || 'No se pudo completar el inicio de sesión.',
+        err.details?.length ? err.details.join(' · ') : '',
+        diagnostic,
+      ].filter(Boolean).join(' — '));
     } finally {
       setLoading(false);
     }
