@@ -19,7 +19,7 @@ function loadEnterprise() {
         script.remove();
         if (index + 1 < hosts.length) return loadFrom(index + 1);
         scriptLoading = null;
-        reject(new Error('No se pudo cargar la verificación antirrobots. Revisa tu conexión e intenta de nuevo.'));
+        reject(new Error('No se pudo descargar el script de reCAPTCHA Enterprise desde Google ni desde recaptcha.net. Comprueba la conexión, bloqueadores de anuncios y la política CSP del hosting.'));
       };
       document.head.appendChild(script);
     };
@@ -35,7 +35,14 @@ export async function getLoginRecaptchaToken() {
 
   const recaptcha = await loadEnterprise();
   await new Promise((resolve) => recaptcha.enterprise.ready(resolve));
-  const token = await recaptcha.enterprise.execute(siteKey, { action: 'LOGIN' });
+  let token;
+  try {
+    token = await recaptcha.enterprise.execute(siteKey, { action: 'LOGIN' });
+  } catch (error) {
+    // The browser error is useful for diagnosis; avoid echoing arbitrary values.
+    const reason = error instanceof Error ? error.message : String(error || 'Error desconocido');
+    throw new Error(`El script de reCAPTCHA cargó, pero Google no pudo generar el token (${reason.slice(0, 180)}). Revisa la clave de sitio y los dominios permitidos.`);
+  }
   if (!token) throw new Error('No se obtuvo un token de reCAPTCHA. Intenta de nuevo.');
   return token;
 }

@@ -17,10 +17,12 @@ export function saveSession({ token, refreshToken }) {
 }
 
 export class ApiError extends Error {
-  constructor(message, status, details) {
+  constructor(message, status, details, code, requestId) {
     super(message);
     this.status = status;
     this.details = details;
+    this.code = code;
+    this.requestId = requestId;
   }
 }
 
@@ -58,11 +60,22 @@ export async function api(path, { method = 'GET', body, params, retry = true, si
   const token = getToken();
   if (token) headers.Authorization = `Bearer ${token}`;
 
-  const res = await fetch(url, {
-    method, headers,
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-    signal,
-  });
+  let res;
+  try {
+    res = await fetch(url, {
+      method, headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      signal,
+    });
+  } catch (error) {
+    if (error?.name === 'AbortError') throw new ApiError('La solicitud fue cancelada.', 0);
+    throw new ApiError(
+      `No se pudo conectar con el servidor (${API_BASE_URL || 'el mismo dominio'}). Comprueba que la aplicación esté activa y revisa CORS, DNS y conexión HTTPS.`,
+      0,
+      undefined,
+      error?.name || 'NETWORK_ERROR'
+    );
+  }
 
   if (res.status === 401 && retry && !path.startsWith('/auth/')) {
     if (await tryRefresh()) return api(path, { method, body, params, retry: false, signal });
@@ -82,7 +95,7 @@ export async function api(path, { method = 'GET', body, params, retry = true, si
       else if (res.status === 401) message = 'Sesión expirada. Inicia sesión de nuevo.';
       else message = `Error inesperado (${res.status}).`;
     }
-    throw new ApiError(message, res.status, data?.details);
+    throw new ApiError(message, res.status, data?.details, data?.code, data?.requestId);
   }
   return data;
 }

@@ -1,4 +1,5 @@
 import express from 'express';
+import { randomUUID } from 'node:crypto';
 import cors from 'cors';
 import helmet from 'helmet';
 import { existsSync } from 'node:fs';
@@ -11,7 +12,36 @@ import { buildRoutes } from './routes/index.js';
 export function createApp() {
   const app = express();
 
-  app.use(helmet());
+  app.use((req, _res, next) => {
+    req.requestId = randomUUID();
+    next();
+  });
+
+  app.use(helmet({
+    contentSecurityPolicy: {
+      directives: {
+        // reCAPTCHA Enterprise loads its API and challenge frames from these
+        // documented origins. Keep Helmet's other default CSP directives.
+        scriptSrc: [
+          "'self'",
+          'https://www.google.com/recaptcha/',
+          'https://www.gstatic.com/recaptcha/',
+          'https://www.recaptcha.net/recaptcha/',
+        ],
+        frameSrc: [
+          "'self'",
+          'https://www.google.com/recaptcha/',
+          'https://recaptcha.google.com/recaptcha/',
+          'https://www.recaptcha.net/recaptcha/',
+        ],
+        connectSrc: [
+          "'self'",
+          'https://www.google.com/recaptcha/',
+          'https://www.recaptcha.net/recaptcha/',
+        ],
+      },
+    },
+  }));
   app.use(cors({ origin: config.corsOrigin, credentials: true }));
   app.use(express.json({ limit: '1mb' }));
 
