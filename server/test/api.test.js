@@ -27,11 +27,11 @@ const req = async (path, opts = {}) => {
   return { status: r.status, body };
 };
 
-test('GET /api/health responde OK con estado de configuración', async () => {
+test('GET /api/health responde un estado mínimo sin filtrar configuración', async () => {
   const { status, body } = await req('/api/health');
   assert.equal(status, 200);
   assert.equal(body.ok, true);
-  assert.ok('database' in body && 'supabaseAuth' in body);
+  assert.deepEqual(body, { ok: true });
 });
 
 test('todas las rutas de datos exigen sesión de Supabase Auth', async () => {
@@ -42,10 +42,18 @@ test('todas las rutas de datos exigen sesión de Supabase Auth', async () => {
   }
 });
 
-test('POST /api/auth/login valida el body', async () => {
+test('POST /api/auth/login no filtra detalles ante un body inválido', async () => {
   const { status, body } = await req('/api/auth/login', { method: 'POST', body: '{}' });
-  assert.equal(status, 400);
-  assert.match(body.error, /obligatorios/i);
+  assert.equal(status, 401);
+  assert.equal(body.error, 'No se pudo iniciar sesión. Verifica tus datos o inténtalo más tarde.');
+  assert.equal('details' in body, false);
+  assert.equal('requestId' in body, false);
+});
+
+test('POST /api/auth/signup no permite crear cuentas sin sesión', async () => {
+  const { status, body } = await req('/api/auth/signup', { method: 'POST', body: JSON.stringify({ email: 'test@example.com', password: 'secret' }) });
+  assert.equal(status, 401);
+  assert.equal(body.error, 'No se pudo iniciar sesión. Verifica tus datos o inténtalo más tarde.');
 });
 
 test('POST /api/auth/refresh valida el body', async () => {

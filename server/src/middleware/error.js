@@ -7,6 +7,15 @@ export const asyncHandler = (fn) => (req, res, next) =>
 export function errorMiddleware(err, req, res, _next) {
   const mapped = mapDbError(err);
   const status = mapped.status || 500;
+  const authRequest = req.path.startsWith('/api/auth/');
+  if (authRequest) {
+    if (status >= 500) {
+      const code = typeof err.code === 'string' && /^[A-Z0-9_]+$/.test(err.code) ? err.code : 'UNCLASSIFIED';
+      const kind = typeof err.name === 'string' && /^[A-Za-z]+$/.test(err.name) ? err.name : 'Error';
+      console.error('[server] auth request failed', { requestId: req.requestId, method: req.method, path: req.path, status, kind, code });
+    }
+    return res.status(401).json({ error: 'No se pudo iniciar sesión. Verifica tus datos o inténtalo más tarde.' });
+  }
   if (status >= 500) {
     // Do not return stack traces, SQL, submitted bodies, tokens or raw upstream details.
     const code = typeof err.code === 'string' && /^[A-Z0-9_]+$/.test(err.code) ? err.code : 'UNCLASSIFIED';

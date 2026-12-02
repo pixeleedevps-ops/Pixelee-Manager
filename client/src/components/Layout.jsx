@@ -7,6 +7,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { ROLE_LABELS } from '../lib/format';
 import QuickCreate from './QuickCreate';
+import Pixelito from './Pixelito';
 
 const NAV = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard, perm: 'dashboard.view', end: true },
@@ -107,6 +108,7 @@ export default function Layout() {
             </div>
           </div>
           <div className="flex items-center gap-3">
+            <Pixelito />
             <QuickCreate />
             <div className="hidden sm:flex items-center gap-2 text-xs text-slate-500 bg-slate-100 px-3 py-1.5 rounded-full">
               <span className="w-2 h-2 rounded-full bg-emerald-500" />

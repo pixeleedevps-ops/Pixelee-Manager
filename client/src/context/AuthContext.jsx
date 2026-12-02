@@ -12,7 +12,6 @@ export function AuthProvider({ children }) {
   const [schemaLoading, setSchemaLoading] = useState(false);
   const [options, setOptions] = useState({});
   const [loading, setLoading] = useState(true);
-  const [authError, setAuthError] = useState('');
   const optionsCache = useRef({});
   const optionsRequest = useRef(null);
   const bootstrapStarted = useRef(false);
@@ -57,7 +56,6 @@ export function AuthProvider({ children }) {
     } catch (e) {
       setUser(null);
       setPermissions([]);
-      setAuthError(e.message);
       clearSession();
     } finally {
       setLoading(false);
@@ -83,9 +81,6 @@ export function AuthProvider({ children }) {
     return applySession(data);
   };
 
-  const signup = async (email, password, fullName) =>
-    api('/auth/signup', { method: 'POST', body: { email, password, fullName } });
-
   const logout = async () => {
     try { await api('/auth/logout', { method: 'POST' }); } catch { /* cerrar local igualmente */ }
     clearSession();
@@ -105,8 +100,8 @@ export function AuthProvider({ children }) {
 
   return (
     <AuthContext.Provider value={{
-      user, permissions, loading, schema, schemaLoading, options, authError,
-      login, signup, logout, can, applySession, reloadOptions: loadOptions,
+      user, permissions, loading, schema, schemaLoading, options,
+      login, logout, can, applySession, reloadOptions: loadOptions,
     }}>
       {children}
     </AuthContext.Provider>
