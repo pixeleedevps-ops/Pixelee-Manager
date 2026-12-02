@@ -17,7 +17,9 @@ export const PERMISSIONS = {
   direccion: [
     'dashboard.view', 'clients.view', 'clients.manage',
     'projects.view', 'projects.manage',
+    'services.view', 'services.manage',
     'accounting.view', 'accounting.manage',
+    'sales.view', 'sales.manage',
     'marketing.view', 'marketing.manage',
     'ops.view', 'ops.manage',
     'management.view', 'management.manage',
@@ -26,21 +28,28 @@ export const PERMISSIONS = {
   finanzas: [
     'dashboard.view', 'clients.view', 'projects.view',
     'accounting.view', 'accounting.manage',
+    'sales.view', 'sales.manage',
     'management.view',
     'settings.view',
   ],
   desarrollo: [
     'dashboard.view', 'clients.view', 'projects.view', 'projects.manage',
+    'services.view', 'services.manage',
     'ops.view', 'ops.manage',
     'settings.view',
   ],
   comercial: [
     'dashboard.view', 'clients.view', 'clients.manage',
-    'projects.view', 'marketing.view', 'marketing.manage',
+    'sales.view', 'sales.manage',
     'settings.view',
+  ],
+  marketing: [
+    'dashboard.view', 'clients.view', 'marketing.view', 'marketing.manage',
+    'services.view', 'services.manage', 'settings.view',
   ],
   soporte: [
     'dashboard.view', 'clients.view', 'projects.view',
+    'services.view', 'services.manage',
     'ops.view', 'ops.manage',
     'settings.view',
   ],
@@ -51,7 +60,8 @@ export const ROLE_LABELS = {
   direccion: 'Gerencia',
   finanzas: 'Contabilidad',
   desarrollo: 'Desarrollo',
-  comercial: 'Marketing',
+  comercial: 'Comercial',
+  marketing: 'Marketing',
   soporte: 'Soporte',
 };
 
@@ -60,6 +70,16 @@ export const ROLES = Object.keys(PERMISSIONS);
 export function can(role, perm) {
   const list = PERMISSIONS[role] || [];
   return list.includes('*') || list.includes(perm);
+}
+
+export function isGerenciaRole(role) {
+  // `direccion` is the production role whose display label is Gerencia;
+  // `gerencia` is retained for existing profiles created with the legacy key.
+  return role === 'direccion' || role === 'gerencia';
+}
+
+export function canAccessCommercial(role) {
+  return ['direccion', 'gerencia', 'comercial'].includes(role);
 }
 
 export function hasPermission(perms, required) {
@@ -74,9 +94,11 @@ export function permissionsFor(role) {
 
 export const ALL_PERMISSIONS = [
   'dashboard.view', 'clients.view', 'clients.manage',
+  'sales.view', 'sales.manage',
+  'services.view', 'services.manage',
+  'marketing.view', 'marketing.manage',
   'projects.view', 'projects.manage',
   'accounting.view', 'accounting.manage',
-  'marketing.view', 'marketing.manage',
   'ops.view', 'ops.manage',
   'management.view', 'management.manage',
   'users.manage', 'settings.view', 'settings.manage',

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createApp } from '../src/app.js';
 import { CATALOG, ENTITIES, publicSchema } from '../src/services/catalog.js';
 import { normalize } from '../src/services/crud.js';
+import { can } from '../src/middleware/auth.js';
 
 let server;
 let base;
@@ -35,7 +36,7 @@ test('GET /api/health responde un estado mínimo sin filtrar configuración', as
 });
 
 test('todas las rutas de datos exigen sesión de Supabase Auth', async () => {
-  for (const p of ['/api/schema', '/api/options', '/api/dashboard', '/api/resources/clients', '/api/accounting/overview', '/api/management/overview', '/api/marketing/overview']) {
+  for (const p of ['/api/schema', '/api/options', '/api/dashboard', '/api/resources/clients', '/api/accounting/overview', '/api/management/overview', '/api/marketing/overview', '/api/sales/overview']) {
     const { status, body } = await req(p);
     assert.equal(status, 401, `${p} debería exigir autenticación`);
     assert.ok(body.error);
@@ -67,14 +68,41 @@ test('ruta inexistente sin sesión no revela rutas (401)', async () => {
   assert.ok(body.error);
 });
 
-test('el catálogo cubre las 31 tablas del esquema real + 6 incrementales', () => {
-  assert.equal(ENTITIES.length, 37);
+test('el catálogo cubre las tablas del esquema y la nueva ejecución de servicios de clientes', () => {
+  assert.equal(ENTITIES.length, 38);
   for (const e of ENTITIES) {
     const s = publicSchema(e);
     assert.equal(s.entity, e);
     assert.ok(s.table, `${e} debe tener tabla`);
     assert.ok(s.label, `${e} debe tener etiqueta`);
   }
+});
+
+test('el flujo comercial expone fases y campos de reunión, cierre y traspaso', () => {
+  const lead = publicSchema('leads');
+  assert.equal(lead.fields.sales_phase.label, 'Fase comercial');
+  assert.equal(lead.fields.meeting_date.label, 'Fecha y hora de reunión');
+  assert.equal(lead.fields.meeting_summary.label, 'Resumen de reunión');
+  assert.equal(lead.fields.approximate_budget.label, 'Presupuesto aproximado');
+  assert.equal(lead.fields.estimated_timeline.label, 'Plazo estimado');
+  assert.equal(lead.fields.decision_maker.label, 'Persona que decide');
+  assert.equal(lead.fields.closed_at.label, 'Fecha de cierre');
+  assert.equal(publicSchema('client_service_engagements').fields.department.label, 'Área responsable');
+});
+
+test('los permisos mantienen aislados Comercial, Marketing y ejecución', () => {
+  assert.equal(can('comercial', 'sales.view'), true);
+  assert.equal(can('comercial', 'marketing.view'), false);
+  assert.equal(can('marketing', 'marketing.view'), true);
+  assert.equal(can('marketing', 'sales.view'), false);
+  assert.equal(can('desarrollo', 'services.view'), true);
+  assert.equal(can('soporte', 'services.view'), true);
+});
+
+test('el formulario de servicios incluye Proyecto para validar la regla de Desarrollo', () => {
+  const services = publicSchema('client_service_engagements');
+  assert.equal(services.fields.project_id.label, 'Proyecto de Desarrollo');
+  assert.ok(services.filters.includes('department'));
 });
 
 test('los campos del catálogo no incluyen columnas autogeneradas', () => {

@@ -3,8 +3,8 @@
  * Funciones puras y testeables. Todos los importes se tratan como NUMERIC.
  *
  * Reglas de negocio sobre el esquema REAL:
- *  - Valor contratado  = sum(contracts.amount) [firmado/pendiente no cancelado]
- *                        o projects.total_amount cuando no hay contrato.
+ *  - Valor contratado del proyecto = projects.total_amount, copia de solo lectura
+ *                        del valor acordado en Comercial. Contratos históricos no lo sustituyen.
  *  - Recaudado         = sum(payments.amount) donde status = 'confirmado'.
  *  - Facturado         = sum(invoices.total_amount) donde status <> 'anulada'.
  *                        NUNCA se suma al recaudado.

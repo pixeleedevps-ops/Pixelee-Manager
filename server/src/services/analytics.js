@@ -31,15 +31,9 @@ async function financialRows(from, to) {
 }
 
 function contractedValue(contracts, projects) {
-  // Valor contratado: contratos vigentes; si un proyecto no tiene contrato,
-  // se usa projects.total_amount (sin duplicar).
-  const withContract = new Set(contracts.map((c) => c.project_id));
-  const fromContracts = sum(contracts);
-  const fallback = sum(
-    (projects || []).filter((p) => !withContract.has(p.id)),
-    'total_amount'
-  );
-  return round2(fromContracts + fallback);
+  // El importe acordado nace en Comercial. proyectos.valor_total es la copia
+  // de solo lectura creada durante la entrega y prevalece sobre contratos antiguos.
+  return round2(sum(projects || [], 'total_amount'));
 }
 
 /** Indicadores + series + actividad para el Dashboard. */
@@ -62,9 +56,9 @@ export async function getDashboardSummary() {
       (select coalesce(sum(valor),0) from public.bonificaciones where estado='aplicada') as bonuses,
       (select coalesce(sum(valor),0) from public.pagos where estado='confirmado') as confirmed_payments,
       (select coalesce(sum(valor),0) from public.pagos where estado='reembolsado' or tipo_pago='reembolso') as refunds,
-      (select coalesce(sum(valor_contrato),0) from public.contratos where estado <> 'cancelado')
-        + (select coalesce(sum(p.valor_total),0) from public.proyectos p where not exists
-          (select 1 from public.contratos c where c.proyecto_id=p.id and c.estado <> 'cancelado')) as contracted`);
+      (select coalesce(sum(p.valor_total),0) from public.proyectos p) +
+      (select coalesce(sum(l.valor_contrato),0) from public.prospectos l where l.estado='ganado' and not exists
+        (select 1 from public.servicios_cliente s where s.prospecto_id=l.id and s.proyecto_id is not null)) as contracted`);
   const collected = round2(num(counts.confirmed_payments) - num(counts.refunds));
   const totalExpenses = round2(num(counts.expenses) + num(counts.extra_expenses) + num(counts.project_costs));
   const profit = round2(collected - totalExpenses - num(counts.bonuses));
@@ -139,9 +133,9 @@ export async function getAccountingOverview(from, to) {
     queryOne(`select count(*)::int as count, coalesce(sum(valor_total) filter (where estado<>'anulada'),0) as amount from public.facturas where true ${i.sql}`, i.params),
     queryOne(`select count(*)::int as count from public.contratos where estado<>'cancelado'`),
     queryOne(`select
-      (select coalesce(sum(valor_contrato),0) from public.contratos where estado<>'cancelado') +
-      (select coalesce(sum(p.valor_total),0) from public.proyectos p where not exists
-        (select 1 from public.contratos c where c.proyecto_id=p.id and c.estado<>'cancelado')) as amount`),
+      (select coalesce(sum(p.valor_total),0) from public.proyectos p) +
+      (select coalesce(sum(l.valor_contrato),0) from public.prospectos l where l.estado='ganado' and not exists
+        (select 1 from public.servicios_cliente s where s.prospecto_id=l.id and s.proyecto_id is not null)) as amount`),
   ]);
   const collected = round2(num(payments.confirmed) - num(payments.refunds));
   const totalExpenses = round2(num(expenses.amount) + num(extraExpenses.amount) + num(projectCosts.amount));
@@ -154,6 +148,9 @@ export async function getAccountingOverview(from, to) {
     profit, margin: margin(collected, profit),
   };
   const byClient = await query(`select c.id, c.nombre_empresa as name, c.codigo_cliente as code,
+    (select coalesce(sum(p.valor_total),0) from public.proyectos p where p.cliente_id=c.id) +
+    (select coalesce(sum(l.valor_contrato),0) from public.prospectos l where l.cliente_convertido_id=c.id and l.estado='ganado' and not exists
+      (select 1 from public.servicios_cliente s where s.prospecto_id=l.id and s.proyecto_id is not null)) as total_amount,
     coalesce((select sum(ct.valor_contrato) from public.contratos ct join public.proyectos p on p.id=ct.proyecto_id
       where p.cliente_id=c.id and ct.estado <> 'cancelado'),0) as contracted,
     coalesce((select sum(pa.valor) from public.pagos pa where pa.cliente_id=c.id and pa.estado='confirmado'),0) as collected,
@@ -167,7 +164,7 @@ export async function getAccountingOverview(from, to) {
     coalesce((select sum(g.valor) from public.gastos g where g.proyecto_id=p.id),0) as expenses
     from public.proyectos p left join public.clientes c on c.id=p.cliente_id order by p.fecha_creacion desc`);
   const decorate = (row) => {
-    const contractedAmount = num(row.contracted) || num(row.total_amount);
+    const contractedAmount = num(row.total_amount);
     const collected = num(row.collected); const expenses = num(row.expenses);
     return { ...row, contracted: round2(contractedAmount), collected: round2(collected), expenses: round2(expenses),
       invoiced: round2(row.invoiced), balance: round2(contractedAmount-collected),
@@ -214,7 +211,7 @@ export async function getManagementOverview(from, to, userId) {
 
 /** Informe de Marketing sobre datos reales. */
 export async function getMarketingOverview() {
-  const [campaigns, campaignTotals, byChannel, leadFunnel, leads] = await Promise.all([
+  const [campaigns, campaignTotals, byChannel] = await Promise.all([
     query(`select c.id, c.nombre as name, c.canal as channel, c.objetivo as objective,
     c.presupuesto as budget, c.fecha_inicio as start_date, c.fecha_finalizacion as end_date,
     c.estado as status, c.observaciones as notes, c.fecha_creacion as created_at,
@@ -236,13 +233,35 @@ export async function getMarketingOverview() {
       join public.campanas c on c.id=m.campana_id group by coalesce(c.canal,'Sin canal'))
       select b.channel, b.budget, coalesce(m.spent,0) as spent, coalesce(m.leads,0) as leads,
       coalesce(m.conversions,0) as conversions from budgets b left join metrics m using(channel) order by b.channel`),
-    query(`select estado as status, count(*)::int as count, coalesce(sum(valor_estimado),0) as value
-      from public.prospectos group by estado order by estado`),
-    queryOne('select count(*)::int as count from public.prospectos'),
   ]);
   const metrics = campaignMetrics(campaignTotals);
-  return { indicators: {...metrics,campaigns:campaignTotals.count,totalLeads:leads.count,budget:num(campaignTotals.budget)},
-    campaigns, byChannel, leadFunnel: leadFunnel.map((row)=>({...row, value:round2(row.value)})) };
+  return { indicators: {...metrics,campaigns:campaignTotals.count,budget:num(campaignTotals.budget)}, campaigns, byChannel };
+}
+
+/** Indicadores de Comercial con periodo explícito, independientes del dashboard de campañas. */
+export async function getSalesOverview(from, to) {
+  const start = from || new Date(new Date().getFullYear(), new Date().getMonth() - 11, 1).toISOString().slice(0, 10);
+  const end = to || new Date().toISOString().slice(0, 10);
+  const [totals, monthly, phases] = await Promise.all([
+    queryOne(`select
+      count(*) filter (where fecha_creacion::date between $1::date and $2::date)::int as leads_received,
+      count(*) filter (where cerrado_at::date between $1::date and $2::date and estado='ganado')::int as leads_won,
+      count(*) filter (where cerrado_at::date between $1::date and $2::date and estado='perdido')::int as leads_lost,
+      coalesce((select sum(valor_total) from public.cotizaciones q
+        where q.fecha_emision between $1::date and $2::date and q.estado in ('enviada','aceptada')),0) as quoted_value
+      from public.prospectos`, [start, end]),
+    query(`select to_char(m.mes, 'YYYY-MM') as month,
+      (select count(*)::int from public.prospectos l where l.fecha_creacion >= m.mes and l.fecha_creacion < m.mes + interval '1 month') as leads_received,
+      (select count(*)::int from public.prospectos l where l.cerrado_at >= m.mes and l.cerrado_at < m.mes + interval '1 month' and l.estado='ganado') as leads_won,
+      (select count(*)::int from public.prospectos l where l.cerrado_at >= m.mes and l.cerrado_at < m.mes + interval '1 month' and l.estado='perdido') as leads_lost,
+      (select coalesce(sum(q.valor_total),0) from public.cotizaciones q where q.fecha_emision >= m.mes and q.fecha_emision < m.mes + interval '1 month' and q.estado in ('enviada','aceptada')) as quoted_value
+      from generate_series(date_trunc('month',$1::date),date_trunc('month',$2::date),interval '1 month') m(mes)
+      order by m.mes`, [start, end]),
+    query(`select case when estado='ganado' then 'anticipo_confirmado' else fase_comercial end as phase,
+      count(*)::int as count from public.prospectos
+      where estado <> 'perdido' group by 1 order by min(fecha_creacion)`),
+  ]);
+  return { from: start, to: end, totals: { ...totals, quoted_value: num(totals?.quoted_value) }, monthly: monthly.map((row) => ({ ...row, quoted_value: num(row.quoted_value) })), phases };
 }
 
 /** Ficha financiera de un cliente (para la vista de detalle). */
@@ -278,5 +297,5 @@ export async function getProjectFinancials(projectId) {
     query(`select proyecto_id as project_id, valor as amount from public.costos_proyecto where proyecto_id=$1`,[projectId]),
     query(`select proyecto_id as project_id, valor as amount, estado as status from public.bonificaciones where proyecto_id=$1`,[projectId]),
   ]);
-  return computeTotals({contracted:contracts.length?sum(contracts):num(project.total_amount),payments,invoices,expenses,extraExpenses:extras,projectCosts:costs,bonuses});
+  return computeTotals({contracted:num(project.total_amount),payments,invoices,expenses,extraExpenses:extras,projectCosts:costs,bonuses});
 }

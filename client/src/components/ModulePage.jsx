@@ -80,8 +80,8 @@ export default function ModulePage({ title, description, overview, tabs, default
   }, [sectionParam, normalizedSection, setSearchParams]);
 
   return (
-    <div className="space-y-5">
-      <div>
+    <div className="module-page space-y-5">
+      <div className="page-heading">
         <h1 className="text-2xl font-bold text-slate-900">{title}</h1>
         {description && <p className="text-sm text-slate-500 mt-0.5">{description}</p>}
       </div>
@@ -118,11 +118,15 @@ export default function ModulePage({ title, description, overview, tabs, default
           </div>
         ) : current && (
           <ResourcePage
-            key={`${current.entity}-${Object.keys(urlFilters).sort().map((key) => `${key}:${urlFilters[key]}`).join('|')}`}
+            key={`${current.id}-${current.entity}-${Object.keys(urlFilters).sort().map((key) => `${key}:${urlFilters[key]}`).join('|')}`}
             entity={current.entity}
             compact
             display={current.display || 'table'}
             summaryFields={current.summaryFields}
+            visibleFields={current.visibleFields}
+            allowCreate={current.allowCreate}
+            allowEdit={current.allowEdit}
+            allowDelete={current.allowDelete}
             defaultFilters={{ ...(current.defaultFilters || {}), ...urlFilters }}
             autoCreate={searchParams.get('create') === current.entity}
             onAutoCreateHandled={clearCreateSignal}

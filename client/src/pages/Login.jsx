@@ -75,14 +75,11 @@ export default function Login() {
         {/* Formulario */}
         <div className="login-panel flex flex-1 items-center justify-center p-5 sm:p-8">
           <div className="w-full max-w-md">
+            <div className="login-mobile-brand lg:hidden flex flex-col items-center justify-center">
+              <img src="/brand-logo.png" alt="PIXELÉE Manager" className="login-mobile-logo object-contain" />
+              <Pixelito size="mobile" error={Boolean(error) && retrySeconds === 0} followCursor={false} />
+            </div>
             <div className="login-card rounded-2xl border p-6 sm:p-8">
-              <div className="lg:hidden mb-7 flex flex-col items-center">
-                <Pixelito size="small" error={Boolean(error) && retrySeconds === 0} />
-                <div className="relative z-10 -mt-2 inline-flex rounded-lg bg-[#09090b] px-3 py-2">
-                  <img src="/brand-logo.png" alt="PIXELÉE Manager" className="h-8 w-[104px] object-contain" />
-                </div>
-              </div>
-
               <h2 className="text-xl font-bold">
                 Iniciar sesión
               </h2>

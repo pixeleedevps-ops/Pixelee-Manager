@@ -17,10 +17,10 @@ export default function Dashboard() {
 
   const i = data.indicators;
   return (
-    <div className="space-y-5">
-      <div><h1 className="text-2xl font-bold text-slate-900">Dashboard</h1><p className="text-sm text-slate-500 mt-0.5">Resumen general del negocio · datos reales de Supabase</p></div>
-      {data.alerts.length > 0 && <div className="flex flex-wrap gap-2">{data.alerts.map((a, idx) => <span key={idx} className="inline-flex items-center gap-2 text-xs bg-amber-50 border border-amber-200 text-amber-800 px-3 py-1.5 rounded-lg"><AlertCircle size={13} /> {a}</span>)}</div>}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+    <div className="dashboard-page space-y-5">
+      <div className="page-heading"><h1 className="text-2xl font-bold text-slate-900">Dashboard</h1><p className="text-sm text-slate-500 mt-0.5">Resumen general del negocio <span className="heading-separator">·</span> datos reales de Supabase</p></div>
+      {data.alerts.length > 0 && <div className="dashboard-alerts flex flex-wrap gap-2">{data.alerts.map((a, idx) => <span key={idx} className="inline-flex items-center gap-2 text-xs bg-amber-50 border border-amber-200 text-amber-800 px-3 py-1.5 rounded-lg"><AlertCircle size={13} /> {a}</span>)}</div>}
+      <div className="dashboard-metrics grid grid-cols-2 lg:grid-cols-4 gap-3">
         <StatCard icon={Building2} label="Clientes" value={fmtNum(i.clients)} />
         <StatCard icon={FolderKanban} label="Proyectos activos" value={fmtNum(i.activeProjects)} tone="blue" />
         <StatCard icon={FolderKanban} label="Proyectos finalizados" value={fmtNum(i.finishedProjects)} tone="green" />

@@ -21,11 +21,11 @@ const TOKEN = process.env.TEST_API_TOKEN;
 const hasDb = !!process.env.DATABASE_URL;
 const { createApp } = await import('../src/app.js');
 const { CATALOG } = await import('../src/services/catalog.js');
+const { TABLE_NAMES, COLUMN_NAMES } = await import('../src/db.js');
 const { config } = await import('../src/config.js');
 
 let server, base, pool;
 const created = []; // { entity, id } en orden de creación
-const startedAt = new Date().toISOString();
 
 const req = async (path, opts = {}) => {
   const r = await fetch(`${base}${path}`, {
@@ -67,7 +67,14 @@ test.after(async () => {
     try { await del(entity, id); } catch { /* ya eliminado por cascade */ }
   }
   // Los triggers de auditoría no se pueden borrar por la API (son de solo lectura).
-  try { await pool.query('delete from public.activity_logs where created_at >= $1', [startedAt]); } catch {}
+  const testRecordIds = [...new Set(created.map(({ id }) => id))];
+  if (testRecordIds.length) {
+    try {
+      await pool.query('delete from public.registros_actividad where registro_id = any($1::uuid[])', [testRecordIds]);
+    } catch (error) {
+      console.warn('[test cleanup] No se pudieron borrar algunas auditorías de registros temporales:', error.message);
+    }
+  }
   await new Promise((r) => server.close(r));
   await pool.end();
 });
@@ -81,12 +88,15 @@ test('catálogo: TODOS los campos declarados existen realmente en la BD', { skip
   for (const r of cols.rows) (tableCols[r.table_name] ||= new Set()).add(r.column_name);
 
   for (const [entity, def] of Object.entries(CATALOG)) {
-    assert.ok(tableCols[def.table], `La tabla ${def.table} (${entity}) no existe en Supabase`);
+    const physicalTable = TABLE_NAMES[entity] || def.table;
+    assert.ok(tableCols[physicalTable], `La tabla ${physicalTable} (${entity}) no existe en Supabase`);
     for (const field of Object.keys(def.fields)) {
-      assert.ok(real.has(`${def.table}.${field}`), `Campo inventado: ${def.table}.${field} (${entity})`);
+      const physicalField = COLUMN_NAMES[entity]?.[field] || field;
+      assert.ok(real.has(`${physicalTable}.${physicalField}`), `Campo inventado: ${physicalTable}.${physicalField} (${entity}.${field})`);
     }
     for (const col of Object.keys(def.auto || {})) {
-      assert.ok(real.has(`${def.table}.${col}`), `Columna de auditoría inventada: ${def.table}.${col}`);
+      const physicalField = COLUMN_NAMES[entity]?.[col] || col;
+      assert.ok(real.has(`${physicalTable}.${physicalField}`), `Columna de auditoría inventada: ${physicalTable}.${physicalField} (${entity}.${col})`);
     }
   }
 });
@@ -95,9 +105,10 @@ test('catálogo: las columnas de búsqueda y filtros existen', { skip: !hasDb },
   const cols = await pool.query(`
     select table_name, column_name from information_schema.columns where table_schema='public'`);
   const real = new Set(cols.rows.map((r) => `${r.table_name}.${r.column_name}`));
-  for (const [, def] of Object.entries(CATALOG)) {
-    for (const c of def.search || []) assert.ok(real.has(`${def.table}.${c}`), `search: ${def.table}.${c}`);
-    for (const c of Object.values(def.filters || {})) assert.ok(real.has(`${def.table}.${c}`), `filter: ${def.table}.${c}`);
+  for (const [entity, def] of Object.entries(CATALOG)) {
+    const physicalTable = TABLE_NAMES[entity] || def.table;
+    for (const c of def.search || []) assert.ok(real.has(`${physicalTable}.${COLUMN_NAMES[entity]?.[c] || c}`), `search: ${physicalTable}.${COLUMN_NAMES[entity]?.[c] || c}`);
+    for (const c of Object.values(def.filters || {})) assert.ok(real.has(`${physicalTable}.${COLUMN_NAMES[entity]?.[c] || c}`), `filter: ${physicalTable}.${COLUMN_NAMES[entity]?.[c] || c}`);
   }
 });
 
@@ -146,6 +157,10 @@ test('CRUD completo + relaciones + cálculos contra Supabase real', { skip: !has
 
   // 2) Marketing
   const lead = await must('leads', { contact_name: 'Prospecto prueba', status: 'nuevo', source: 'Web' });
+  const moved = await put('leads', lead.id, { sales_phase: 'contacto_calificacion' });
+  assert.equal(moved.status, 200, 'prospecto entra a la fase de contacto');
+  const blocked = await put('leads', lead.id, { sales_phase: 'alcance_definido' });
+  assert.equal(blocked.status, 400, 'no permite avanzar sin reunión, necesidad y valor estimado');
   const campaign = await must('campaigns', { name: 'Campaña integración', channel: 'Google Ads', budget: 500, status: 'activa' });
   await must('campaign_metrics', {
     campaign_id: campaign.id, spent: 200, impressions: 1000, clicks: 50,
@@ -225,6 +240,11 @@ test('CRUD completo + relaciones + cálculos contra Supabase real', { skip: !has
   assert.ok(mkt.body.indicators.spent >= 200);
   assert.ok(mkt.body.campaigns.some((c) => c.id === campaign.id && Number(c.spent) === 200));
 
+  const sales = await req('/api/sales/overview?from=2026-01-01&to=2026-12-31');
+  assert.equal(sales.status, 200);
+  assert.ok(Array.isArray(sales.body.monthly));
+  assert.ok(Array.isArray(sales.body.phases));
+
   const mgmt = await req('/api/management/overview');
   assert.equal(mgmt.status, 200);
   assert.ok(mgmt.body.distributions.some((d) => d.id === dist.id));
@@ -256,4 +276,38 @@ test('validaciones: campos obligatorios y entidades de solo lectura', { skip: !h
 
   const nf = await req('/api/no-existe');
   assert.equal(nf.status, 404);
+});
+
+test('Comercial: exige las seis fases y entrega a Marketing, Desarrollo y ambos equipos', { skip: !hasDb }, async () => {
+  for (const areas of [['Marketing'], ['Desarrollo'], ['Marketing', 'Desarrollo']]) {
+    const suffix = randomUUID().slice(0, 8);
+    const lead = await must('leads', { contact_name: `Lead ${suffix}`, company_name: `Empresa ${suffix}`, status: 'nuevo', interest: 'Sitio / pauta', estimated_value: 2000 });
+    const phase2 = await put('leads', lead.id, { sales_phase: 'contacto_calificacion' });
+    assert.equal(phase2.status, 200);
+    const phase3 = await put('leads', lead.id, { sales_phase: 'alcance_definido', meeting_date: '2026-12-03T10:00', meeting_summary: 'Necesidad, presupuesto y decisor confirmados.', interest: 'Servicio digital', estimated_value: 2000, approximate_budget: 2000, estimated_timeline: 'Inicio en enero', decision_maker: 'Persona de prueba' });
+    assert.equal(phase3.status, 200);
+    const quote = await must('quotes', { lead_id: lead.id, quote_number: `Q-${suffix}`, subtotal: 2000, total_amount: 2000, status: 'aceptada' });
+    const phase4 = await put('leads', lead.id, { sales_phase: 'propuesta_aprobada', destination_areas: areas, agreed_scope: 'Alcance de prueba acordado.', accepted_quote_id: quote.id });
+    assert.equal(phase4.status, 200);
+    const phase5 = await put('leads', lead.id, { sales_phase: 'contrato_firmado', contract_amount: 2000, contract_url: 'https://drive.google.com/contrato-prueba', contract_sent_at: '2026-12-02T09:00', contract_signed_at: '2026-12-02T10:00' });
+    assert.equal(phase5.status, 200);
+    const phase6 = await put('leads', lead.id, { sales_phase: 'anticipo_confirmado', deposit_percentage: 50, deposit_received: 1000, deposit_confirmed_at: '2026-12-02T11:00', deposit_receipt_url: 'https://drive.google.com/anticipo-prueba' });
+    assert.equal(phase6.status, 200);
+    const won = await put('leads', lead.id, { status: 'ganado' });
+    assert.equal(won.status, 200, JSON.stringify(won.body));
+    assert.equal(won.body.item.sales_phase, 'ganado');
+    assert.ok(won.body.item.converted_client_id);
+    assert.ok(won.body.item.handed_off_at);
+    created.push({ entity: 'clients', id: won.body.item.converted_client_id });
+    const services = await pool.query('select id, area, proyecto_id from public.servicios_cliente where prospecto_id=$1', [lead.id]);
+    assert.equal(services.rowCount, areas.length);
+    assert.deepEqual(new Set(services.rows.map((row) => row.area)), new Set(areas));
+    for (const row of services.rows) {
+      created.push({ entity: 'client_service_engagements', id: row.id });
+      if (row.area === 'Desarrollo') {
+        assert.ok(row.proyecto_id, 'Desarrollo debe recibir proyecto');
+        created.push({ entity: 'projects', id: row.proyecto_id });
+      } else assert.equal(row.proyecto_id, null, 'Marketing no requiere proyecto de desarrollo');
+    }
+  }
 });

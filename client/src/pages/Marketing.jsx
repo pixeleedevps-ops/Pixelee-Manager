@@ -6,14 +6,13 @@ export default function Marketing() {
   return (
     <ModulePage
       title="Marketing"
-      description="Campañas y resultados; prospectos y seguimientos. El catálogo se administra en Configuración."
+      description="Campañas de adquisición y servicios de marketing que Pixelée ejecuta para sus clientes."
       overview={<MarketingOverview />}
       tabs={[
         { id: 'campaigns', label: 'Campañas', group: 'Campañas y métricas', entity: 'campaigns' },
         { id: 'metrics', label: 'Métricas de campaña', group: 'Campañas y métricas', entity: 'campaign_metrics' },
-        { id: 'leads', label: 'Prospectos', group: 'Prospectos y seguimiento', entity: 'leads' },
-        { id: 'followups', label: 'Seguimientos', group: 'Prospectos y seguimiento', entity: 'follow_ups' },
-        { id: 'services', label: 'Catálogo de servicios', group: 'Servicios', to: resourceUrl('service_catalog') },
+        { id: 'client_services', label: 'Servicios de clientes', group: 'Ejecución para clientes', entity: 'client_service_engagements', defaultFilters: { department: 'Marketing' } },
+        { id: 'services', label: 'Catálogo de servicios', group: 'Ejecución para clientes', to: resourceUrl('service_catalog') },
       ]}
     />
   );

@@ -11,7 +11,9 @@ import { StatCard, Table, Badge, statusColor, Spinner, EmptyState } from './ui';
 import { Section } from './OverviewUi';
 
 const ChannelChart = lazy(() => import('./MarketingCharts').then((m) => ({ default: m.ChannelChart })));
-const LeadFunnelChart = lazy(() => import('./MarketingCharts').then((m) => ({ default: m.LeadFunnelChart })));
+const CampaignPerformanceChart = lazy(() => import('./MarketingCharts').then((m) => ({ default: m.CampaignPerformanceChart })));
+const DevelopmentScheduleChart = lazy(() => import('./OperationalCharts').then((m) => ({ default: m.DevelopmentScheduleChart })));
+const ProjectProfitChart = lazy(() => import('./OperationalCharts').then((m) => ({ default: m.ProjectProfitChart })));
 
 
 export { useData };
@@ -40,6 +42,10 @@ export function AccountingOverview() {
           <StatCard icon={PiggyBank} label="Bonificaciones" value={fmtMoney(data.totals.bonuses)} hint="Aplicadas" />
           <StatCard icon={TrendingUp} label="Utilidad" value={fmtMoney(data.totals.profit)} tone="green" />
           <StatCard icon={BarChart3} label="Margen" value={`${fmtNum(data.totals.margin, 2)}%`} tone="blue" />
+        </div>
+
+        <div className="mt-4">
+          {data.byProject.length > 0 && <Suspense fallback={<Section title="Rentabilidad por proyecto"><Spinner /></Section>}><ProjectProfitChart rows={data.byProject} /></Suspense>}
         </div>
 
         <div className="grid lg:grid-cols-2 gap-4 mt-4">
@@ -101,9 +107,12 @@ export function MarketingOverview() {
           <StatCard icon={Target} label="Tasa de conversión" value={`${fmtNum(data.indicators.conversionRate, 2)}%`} tone="blue" />
         </div>
 
-        <div className="grid lg:grid-cols-2 gap-4 mt-4">
+        <div className="mt-4">
           {data.byChannel.length ? <Suspense fallback={<Section title="Inversión por canal"><Spinner /></Section>}><ChannelChart rows={data.byChannel} /></Suspense> : <Section title="Inversión por canal"><p className="text-sm text-slate-400">Sin campañas registradas.</p></Section>}
-          {data.leadFunnel.length ? <Suspense fallback={<Section title="Embudo de prospectos"><Spinner /></Section>}><LeadFunnelChart rows={data.leadFunnel} /></Suspense> : <Section title="Embudo de prospectos"><p className="text-sm text-slate-400">Sin prospectos registrados.</p></Section>}
+        </div>
+
+        <div className="mt-4">
+          {data.campaigns.length > 0 && <Suspense fallback={<Section title="Presupuesto e inversión por campaña"><Spinner /></Section>}><CampaignPerformanceChart rows={data.campaigns} /></Suspense>}
         </div>
 
         <div className="mt-4">
@@ -150,9 +159,11 @@ export function ManagementOverview() {
         </div>
 
         {/* Sección privada del administrador */}
-        <div className="mt-4 rounded-xl border-2 border-[#5170ff]/25 bg-[#5170ff]/5 p-5">
-          <h2 className="text-sm font-bold text-[#3149bc] flex items-center gap-2 mb-4">
-            <Lock size={16} /> Mis utilidades y participaciones <span className="text-xs font-normal text-[#5170ff]">· Solo visible para ti</span>
+        <div className="management-private-panel mt-4 rounded-xl border p-5">
+          <h2 className="mb-4 flex items-center gap-2 text-sm font-bold">
+            <span className="management-private-icon"><Lock size={14} /></span>
+            Mis utilidades y participaciones
+            <span className="text-xs font-normal">· Solo visible para ti</span>
           </h2>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <StatCard icon={PiggyBank} label="Acumulado" value={fmtMoney(data.myUtilities.accumulated)} tone="green" />
@@ -254,6 +265,7 @@ export function DevelopmentOverview() {
           <StatCard icon={Package} label="Próximas entregas" value={fmtNum(data.upcomingDeliveries.length)} tone="amber" />
           <StatCard icon={Ticket} label="Tickets abiertos" value={fmtNum(data.indicators.openTickets)} tone="red" />
         </div>
+        {(data.upcomingDeliveries.length > 0 || data.upcomingProjectDates.length > 0) && <div className="mt-4"><Suspense fallback={<Section title="Carga de entregas próximas"><Spinner /></Section>}><DevelopmentScheduleChart deliveries={data.upcomingDeliveries} projects={data.upcomingProjectDates} /></Suspense></div>}
         <div className="grid lg:grid-cols-2 gap-4 mt-4">
           <Section title="Próximas entregas" icon={Package}>
             {data.upcomingDeliveries.length ? (

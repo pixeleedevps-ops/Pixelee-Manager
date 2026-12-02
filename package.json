@@ -14,9 +14,5 @@
     "db:migrate": "pnpm --filter server db:migrate",
     "db:seed": "pnpm --filter server db:seed",
     "test": "pnpm --filter server test"
-  },
-  "devDependencies": {
-    "esbuild": "^0.28.2",
-    "vite": "^6.4.6"
   }
 }

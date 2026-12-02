@@ -50,6 +50,7 @@ export function buildRoutes() {
   api.get('/accounting/overview', wrap(an.accounting));
   api.get('/management/overview', wrap(an.management));
   api.get('/marketing/overview', wrap(an.marketing));
+  api.get('/sales/overview', wrap(an.sales));
   api.get('/financials/client/:id', wrap(an.clientFinancials));
   api.get('/financials/project/:id', wrap(an.projectFinancials));
   api.post('/management/distributions/preview', wrap(an.previewDistribution));

@@ -14,7 +14,7 @@
  * Los nombres lógicos del frontend se traducen a nombres físicos mediante
  * COLUMN_NAMES en db.js. Perfiles conserva sus cinco columnas inglesas.
  */
-import { ALL_PERMISSIONS } from '../middleware/auth.js';
+import { ALL_PERMISSIONS, canAccessCommercial } from '../middleware/auth.js';
 
 const S = (label) => ['s', label];
 const SR = (label) => ['s!', label];
@@ -28,6 +28,7 @@ const B = (label) => ['b', label];
 const U = (label) => ['u', label];
 const UR = (label) => ['u!', label];
 const E = (label, values) => [`e:${values.join(',')}`, label];
+const A = (label, values) => [`a:${values.join(',')}`, label];
 
 const CLIENT_STATUS = ['prospecto', 'activo', 'inactivo', 'bloqueado'];
 const PROJECT_STATUS = ['pendiente', 'en_proceso', 'en_revision', 'pausado', 'finalizado', 'cancelado'];
@@ -41,6 +42,7 @@ const PAYMENT_TYPE = ['anticipo', 'abono', 'pago_final', 'reembolso', 'otro'];
 const CONTRACT_STATUS = ['borrador', 'pendiente', 'firmado', 'vencido', 'cancelado'];
 const CAMPAIGN_STATUS = ['planificada', 'activa', 'pausada', 'finalizada'];
 const LEAD_STATUS = ['nuevo', 'contactado', 'calificado', 'propuesta', 'ganado', 'perdido'];
+const SALES_PHASE = ['prospecto_recibido', 'contacto_calificacion', 'alcance_definido', 'propuesta_aprobada', 'contrato_firmado', 'anticipo_confirmado', 'ganado', 'perdido'];
 const TASK_STATUS = ['pendiente', 'en_proceso', 'en_revision', 'completada', 'bloqueada', 'cancelada'];
 const DELIVERY_STATUS = ['pendiente', 'entregada', 'aprobada', 'rechazada'];
 const TICKET_STATUS = ['abierto', 'en_proceso', 'esperando_cliente', 'resuelto', 'cerrado'];
@@ -58,7 +60,7 @@ const FOLLOWUP_STATUS = ['pendiente', 'completado', 'cancelado'];
 const BONUS_STATUS = ['pendiente', 'aplicada', 'anulada'];
 const DISTRIBUTION_STATUS = ['borrador', 'aprobada', 'pagada', 'anulada'];
 const ITEM_STATUS = ['pendiente', 'pagado', 'anulado'];
-const ROLE_VALUES = ['administrador', 'direccion', 'comercial', 'desarrollo', 'finanzas', 'soporte'];
+const ROLE_VALUES = ['administrador', 'direccion', 'comercial', 'marketing', 'desarrollo', 'finanzas', 'soporte', 'gerencia', 'empleado'];
 
 /** Permisos por defecto de un módulo. */
 const P = (mod, read = true, write = true) => ({
@@ -70,9 +72,11 @@ export const CATALOG = {
   // ── CLIENTES ──────────────────────────────────────────────────────────────
   clients: {
     table: 'clients', label: 'Clientes', icon: 'Building2', module: 'Clientes',
-    view: 'clients.view', manage: 'clients.manage',
+    deleteRoles: ['direccion', 'gerencia'],
+    view: 'clients.view', manage: null,
     search: ['company_name', 'code', 'email', 'document_number', 'city'],
-    filters: { status: 'status', client_type: 'client_type', city: 'city' },
+    filters: { status: 'status', client_type: 'client_type', city: 'city', service_area: 'service_area' },
+    filterValues: { service_area: ['Sin asignar', 'Marketing', 'Desarrollo', 'Operaciones'] },
     order: 'created_at desc',
     auto: { created_by: 'user.id' },
     fields: {
@@ -100,7 +104,8 @@ export const CATALOG = {
   // ── PROYECTOS / DESARROLLO ────────────────────────────────────────────────
   projects: {
     table: 'projects', label: 'Proyectos', icon: 'FolderKanban', module: 'Desarrollo',
-    view: 'projects.view', manage: 'projects.manage',
+    view: 'projects.view', manage: 'projects.manage', creatable: false,
+    hint: 'El proyecto se crea automáticamente desde Comercial cuando la oportunidad se cierra y se confirma el anticipo. Su valor se consulta aquí, pero no se edita.',
     search: ['project_name', 'code', 'description'],
     filters: { status: 'status', priority: 'priority', project_type: 'project_type', client_id: 'client_id', responsible_id: 'responsible_id' },
     order: 'created_at desc',
@@ -180,8 +185,8 @@ export const CATALOG = {
     },
   },
   contracts: {
-    table: 'contracts', label: 'Contratos', icon: 'FileSignature', module: 'Contabilidad',
-    view: 'accounting.view', manage: 'accounting.manage',
+    table: 'contracts', label: 'Contratos', icon: 'FileSignature', module: 'Comercial',
+    view: 'sales.view', manage: null,
     search: ['contract_number', 'notes'],
     filters: { project_id: 'project_id', status: 'status' }, order: 'created_at desc',
     fields: {
@@ -207,8 +212,8 @@ export const CATALOG = {
 
   // ── CONTABILIDAD ──────────────────────────────────────────────────────────
   quotes: {
-    table: 'quotes', label: 'Cotizaciones', icon: 'FileSpreadsheet', module: 'Contabilidad',
-    view: 'accounting.view', manage: 'accounting.manage',
+    table: 'quotes', label: 'Cotizaciones', icon: 'FileSpreadsheet', module: 'Comercial',
+    view: 'sales.view', manage: 'sales.manage',
     search: ['quote_number', 'notes'], filters: { client_id: 'client_id', lead_id: 'lead_id', status: 'status' },
     order: 'issue_date desc, created_at desc',
     fields: {
@@ -221,8 +226,8 @@ export const CATALOG = {
     hint: 'Debe indicarse al menos un Cliente o un Prospecto.',
   },
   quote_items: {
-    table: 'quote_items', label: 'Ítems de cotización', icon: 'List', module: 'Contabilidad',
-    view: 'accounting.view', manage: 'accounting.manage',
+    table: 'quote_items', label: 'Ítems de cotización', icon: 'List', module: 'Comercial',
+    view: 'sales.view', manage: 'sales.manage',
     search: ['description'], filters: { quote_id: 'quote_id' }, order: 'created_at asc',
     fields: {
       quote_id: UR('Cotización'), service_id: U('Servicio del catálogo'),
@@ -346,20 +351,29 @@ export const CATALOG = {
     hint: 'Registro manual. No hay integración con Google Ads API ni Meta Ads API en FASE 1.',
   },
   leads: {
-    table: 'leads', label: 'Prospectos', icon: 'Target', module: 'Marketing',
-    view: 'marketing.view', manage: 'marketing.manage',
+    table: 'leads', label: 'Prospectos', icon: 'Target', module: 'Comercial',
+    view: 'sales.view', manage: 'sales.manage', deletable: false,
     search: ['company_name', 'contact_name', 'email', 'phone', 'source'],
-    filters: { status: 'status', source: 'source', assigned_to: 'assigned_to' }, order: 'created_at desc',
+    filters: { status: 'status', sales_phase: 'sales_phase', source: 'source', assigned_to: 'assigned_to' }, order: 'created_at desc',
     fields: {
       company_name: S('Empresa'), contact_name: SR('Contacto'), email: S('Correo'), phone: S('Teléfono'),
-      source: S('Origen'), interest: S('Interés'), estimated_value: N('Valor estimado'),
-      status: E('Estado', LEAD_STATUS), assigned_to: U('Responsable'),
-      converted_client_id: U('Cliente convertido'), notes: S('Notas'),
+      source: S('Origen'), interest: S('Necesidad o interés'),
+      approximate_budget: N('Presupuesto aproximado'), estimated_timeline: S('Plazo estimado'), decision_maker: S('Persona que decide'),
+      status: E('Estado comercial', LEAD_STATUS),
+      sales_phase: E('Fase comercial', SALES_PHASE), destination_areas: A('Áreas de entrega', ['Marketing', 'Desarrollo', 'Operaciones']),
+      meeting_date: DT('Fecha y hora de reunión'), meeting_summary: S('Resumen de reunión'),
+      agreed_scope: S('Alcance acordado'), accepted_quote_id: U('Cotización aprobada'),
+      contract_amount: N('Valor del contrato'), contract_url: S('Contrato firmado (enlace)'),
+      contract_sent_at: DT('Contrato enviado el'), contract_signed_at: DT('Contrato firmado el'),
+      deposit_percentage: N('Porcentaje de anticipo'), deposit_received: N('Anticipo recibido'),
+      deposit_confirmed_at: DT('Anticipo confirmado el'), deposit_receipt_url: S('Comprobante de anticipo'),
+      closed_at: DT('Fecha de cierre'), loss_reason: S('Motivo de pérdida'), handed_off_at: DT('Entregado al área el'),
+      assigned_to: U('Responsable comercial'), notes: S('Notas'),
     },
   },
   follow_ups: {
-    table: 'follow_ups', label: 'Seguimientos', icon: 'PhoneCall', module: 'Marketing',
-    view: 'marketing.view', manage: 'marketing.manage',
+    table: 'follow_ups', label: 'Seguimientos', icon: 'PhoneCall', module: 'Comercial',
+    view: 'sales.view', manage: 'sales.manage',
     search: ['description', 'channel', 'result'],
     filters: { lead_id: 'lead_id', client_id: 'client_id', quote_id: 'quote_id', status: 'status' },
     order: 'follow_up_date desc',
@@ -370,13 +384,37 @@ export const CATALOG = {
     },
     hint: 'Debe indicarse al menos un Prospecto o un Cliente.',
   },
+  client_service_engagements: {
+    table: 'client_service_engagements', label: 'Servicios activos de clientes', icon: 'BriefcaseBusiness', module: 'Operaciones',
+    view: 'services.view', manage: 'services.manage',
+    search: ['service_name', 'scope', 'notes'], filters: { client_id: 'client_id', department: 'department', status: 'status' }, order: 'created_at desc',
+    auto: { created_by: 'user.id' },
+    fields: {
+      client_id: UR('Cliente'), lead_id: U('Oportunidad comercial'), service_id: U('Servicio del catálogo'), project_id: U('Proyecto de Desarrollo'),
+      service_name: SR('Servicio'), department: E('Área responsable', ['Marketing', 'Desarrollo', 'Operaciones']),
+      scope: SR('Alcance vendido'), status: E('Estado', ['pendiente', 'en_proceso', 'en_revision', 'pausado', 'finalizado', 'cancelado']),
+      assigned_to: U('Responsable de ejecución'), start_date: D('Inicio'), estimated_end_date: D('Fin estimado'), notes: S('Notas'),
+    },
+  },
   service_catalog: {
     table: 'service_catalog', label: 'Catálogo de servicios', icon: 'Layers', module: 'Configuración',
     view: 'settings.view', manage: 'settings.manage',
     search: ['name', 'category', 'description'], filters: { category: 'category', is_active: 'is_active' },
     order: 'name asc',
     fields: {
-      name: SR('Servicio'), category: SR('Categoría'), description: S('Descripción'),
+      name: SR('Servicio'), category: E('Categoría', [
+        'Desarrollo web',
+        'Desarrollo a la medida',
+        'Marketing digital',
+        'Diseño de piezas gráficas',
+        'Diseño de marca',
+        'Posicionamiento SEO',
+        'Diseño UX/UI',
+        'Producción audiovisual',
+        'Mantenimiento web',
+        'Hosting y dominios',
+        'Otros',
+      ]), description: S('Descripción'),
       default_price: N('Precio por defecto'), is_active: B('Activo'),
     },
   },
@@ -508,9 +546,11 @@ export const CATALOG = {
 };
 
 /** Devuelve la definición pública de una entidad (segura para el frontend). */
-export function publicSchema(entity) {
+export function publicSchema(entity, role) {
   const def = CATALOG[entity];
   if (!def) return null;
+  const commercialLocked = def.module === 'Comercial' && !canAccessCommercial(role);
+  const manage = commercialLocked ? null : def.manage;
   return {
     entity,
     table: def.table,
@@ -518,18 +558,20 @@ export function publicSchema(entity) {
     icon: def.icon,
     module: def.module,
     order: def.order,
-    deletable: def.deletable !== false && !!def.manage,
-    creatable: def.creatable !== false && !!def.manage && !def.readonly,
-    readonly: !!def.readonly || !def.manage,
+    deletable: def.deleteRoles ? true : def.deletable !== false && !!manage,
+    deleteRoles: def.deleteRoles || [],
+    creatable: def.creatable !== false && !!manage && !def.readonly,
+    readonly: !!def.readonly || !manage,
     view: def.view,
-    manage: def.manage,
+    manage,
     search: def.search || [],
     filters: Object.keys(def.filters || {}),
+    filterValues: def.filterValues || {},
     hint: def.hint || null,
     fields: Object.fromEntries(
       Object.entries(def.fields).map(([k, [type, label]]) => {
         const out = { type, label };
-        if (type.startsWith('e:')) out.values = type.slice(2).split(',');
+        if (type.startsWith('e:') || type.startsWith('a:')) out.values = type.slice(2).split(',');
         out.required = type.includes('!');
         return [k, out];
       })

@@ -5,11 +5,9 @@ export default function Accounting() {
   return (
     <ModulePage
       title="Contabilidad"
-      description="Ventas, recaudos, gastos y utilidades organizados por flujo; facturación y dinero recibido permanecen separados."
+      description="Facturación, recaudos, gastos y utilidades. Las cotizaciones y el valor acordado se gestionan desde Comercial."
       overview={<AccountingOverview />}
       tabs={[
-        { id: 'quotes', label: 'Cotizaciones', group: 'Ventas y contratos', entity: 'quotes' },
-        { id: 'quote_items', label: 'Ítems de cotización', group: 'Ventas y contratos', entity: 'quote_items' },
         { id: 'invoices', label: 'Facturas', group: 'Ventas y contratos', entity: 'invoices' },
         { id: 'contracts', label: 'Contratos', group: 'Ventas y contratos', entity: 'contracts' },
         { id: 'payments', label: 'Pagos recibidos', group: 'Recaudos', entity: 'payments' },

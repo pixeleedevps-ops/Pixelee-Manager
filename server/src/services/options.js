@@ -14,6 +14,7 @@ export const OPTION_SOURCES = {
   user_id: { table: 'profiles', label: 'full_name', module: 'Configuración' },
   service_id: { table: 'service_catalog', label: 'name', module: 'Configuración' },
   lead_id: { table: 'leads', label: 'contact_name', module: 'Marketing' },
+  accepted_quote_id: { table: 'quotes', label: 'quote_number', module: 'Comercial' },
   quote_id: { table: 'quotes', label: 'quote_number', module: 'Contabilidad' },
   campaign_id: { table: 'campaigns', label: 'name', module: 'Marketing' },
   domain_id: { table: 'domains', label: 'domain_name', module: 'Operaciones' },
@@ -29,13 +30,26 @@ export const OPTION_SOURCES = {
 import { query, TABLE_NAMES, COLUMN_NAMES } from '../db.js';
 
 /** Devuelve {id, label} de todas las fuentes, limitado a 500 por tabla. */
-export async function getAllOptions(requestedKeys = []) {
+export async function getAllOptions(requestedKeys = [], { leadId } = {}) {
   const out = {};
   const sources = requestedKeys.length
     ? Object.entries(OPTION_SOURCES).filter(([key]) => requestedKeys.includes(key))
     : Object.entries(OPTION_SOURCES);
   const jobs = sources.map(async ([key, src]) => {
     try {
+      if (key === 'accepted_quote_id') {
+        if (!leadId) { out[key] = []; return; }
+        const quoteTable = TABLE_NAMES.quotes || 'quotes';
+        const quoteLead = COLUMN_NAMES.quotes?.lead_id || 'lead_id';
+        const quoteStatus = COLUMN_NAMES.quotes?.status || 'status';
+        const quoteNumber = COLUMN_NAMES.quotes?.quote_number || 'quote_number';
+        const rows = await query(
+          `select id, ${quoteNumber}::text as label from public.${quoteTable} where ${quoteLead}=$1 and ${quoteStatus}='aceptada' order by ${quoteNumber} asc limit 500`,
+          [leadId]
+        );
+        out[key] = rows.map((r) => ({ id: r.id, label: r.label || String(r.id).slice(0, 8) }));
+        return;
+      }
       const rows = await query(
         `select id, ${(COLUMN_NAMES[src.table]?.[src.label] || src.label)}::text as label from public.${TABLE_NAMES[src.table] || src.table} order by ${(COLUMN_NAMES[src.table]?.[src.label] || src.label)} asc limit 500`
       );

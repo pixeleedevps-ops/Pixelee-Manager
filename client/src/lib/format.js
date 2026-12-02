@@ -71,6 +71,9 @@ export const LABELS = {
   planificada: 'Planificada', activa: 'Activa', pausada: 'Pausada', finalizada: 'Finalizada',
   nuevo: 'Nuevo', contactado: 'Contactado', calificado: 'Calificado', propuesta: 'Propuesta',
   ganado: 'Ganado', perdido: 'Perdido',
+  prospecto_recibido: '1 · Prospecto recibido', contacto_calificacion: '2 · Contacto y calificación',
+  alcance_definido: '3 · Preparar y enviar cotización', propuesta_aprobada: '4 · Definir alcance y área',
+  contrato_firmado: '5 · Contrato firmado', anticipo_confirmado: '6 · Anticipo confirmado',
   // tasks / deliveries / tickets
   completada: 'Completada', bloqueada: 'Bloqueada',
   entregada: 'Entregada', aprobada: 'Aprobada',
@@ -87,7 +90,7 @@ export const LABELS = {
   aplicada: 'Aplicada', pendiente_: 'Pendiente', pagado: 'Pagado', anulado: 'Anulado',
   aprobada: 'Aprobada', pagada_: 'Pagada', anulada_: 'Anulada',
   // roles
-  administrador: 'Administrador', direccion: 'Gerencia', comercial: 'Marketing',
+  administrador: 'Administrador', direccion: 'Gerencia', comercial: 'Comercial', marketing: 'Marketing',
   desarrollo: 'Desarrollo', finanzas: 'Contabilidad', soporte: 'Soporte',
 };
 
@@ -108,6 +111,7 @@ export const ROLE_LABELS = {
   direccion: 'Gerencia',
   finanzas: 'Contabilidad',
   desarrollo: 'Desarrollo',
-  comercial: 'Marketing',
+  comercial: 'Comercial',
+  marketing: 'Marketing',
   soporte: 'Soporte',
 };
