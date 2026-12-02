@@ -8,7 +8,12 @@ function serviceError(message, status = 503) {
 
 /** Verify an Enterprise token; never log or return tokens, keys, or raw upstream bodies. */
 export async function verifyLoginRecaptcha(token, requestHostname) {
-  if (!config.recaptchaEnabled) return true;
+  if (!config.recaptchaEnabled) {
+    if (config.nodeEnv === 'production') {
+      throw serviceError('reCAPTCHA debe estar habilitado en producción.');
+    }
+    return true;
+  }
   if (!token || typeof token !== 'string' || token.length > 8192) return false;
   if (!config.recaptchaProjectId || !config.recaptchaSiteKey || !config.recaptchaApiKey || !config.recaptchaHostnames.length) {
     throw serviceError('La protección reCAPTCHA no está configurada completamente en el servidor. Verifica GOOGLE_CLOUD_PROJECT_ID, RECAPTCHA_ENTERPRISE_SITE_KEY, RECAPTCHA_ENTERPRISE_API_KEY y RECAPTCHA_ALLOWED_HOSTNAMES.');

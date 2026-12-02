@@ -46,13 +46,7 @@ export function createApp() {
   app.use(express.json({ limit: '1mb' }));
 
   app.get('/api/health', (_req, res) => {
-    res.json({
-      ok: true,
-      service: 'pixele-manager-api',
-      env: config.nodeEnv,
-      database: config.databaseUrl ? 'configurada' : 'NO configurada',
-      supabaseAuth: config.supabaseUrl && config.supabaseKey ? 'configurada' : 'NO configurada',
-    });
+    res.json({ ok: true });
   });
 
   app.use('/api', buildRoutes());

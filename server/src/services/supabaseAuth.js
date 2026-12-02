@@ -46,12 +46,6 @@ async function call(path, { method = 'GET', body, token, service = false } = {})
   return { ok: res.ok, status: res.status, data };
 }
 
-/** Configuración pública de Auth (para detectar si el alta está habilitada). */
-export async function authSettings() {
-  const r = await call('/settings');
-  return r.data || {};
-}
-
 /** Inicio de sesión con email/password. Devuelve la sesión de Supabase. */
 export async function signInWithPassword(email, password) {
   const r = await call('/token?grant_type=password', {
@@ -65,21 +59,6 @@ export async function signInWithPassword(email, password) {
     throw e;
   }
   return r.data; // { access_token, refresh_token, expires_in, user, ... }
-}
-
-/** Alta de usuario. Si mailer_autoconfirm=false, no habrá sesión hasta confirmar el correo. */
-export async function signUp(email, password, fullName) {
-  const r = await call('/signup', {
-    method: 'POST',
-    body: { email, password, data: { full_name: fullName } },
-  });
-  if (!r.ok) {
-    const msg = r.data?.error_description || r.data?.msg || r.data?.message || 'No se pudo crear el usuario.';
-    const e = new Error(msg);
-    e.status = r.status;
-    throw e;
-  }
-  return r.data;
 }
 
 /** Renueva la sesión con el refresh_token de Supabase. */

@@ -36,10 +36,6 @@ export const config = {
     .split(',').map((host) => host.trim().toLowerCase()).filter(Boolean),
   recaptchaMinScore: Math.min(1, Math.max(0, Number(process.env.RECAPTCHA_MIN_SCORE) || 0.5)),
 
-  // El registro público y la confirmación automática requieren habilitación explícita.
-  allowSignup: process.env.ALLOW_SIGNUP === 'true',
-  autoConfirmSignup: process.env.AUTO_CONFIRM_SIGNUP === 'true',
-
   // Datos del administrador inicial para `pnpm db:seed` (NO se inventan aquí).
   adminEmail: process.env.ADMIN_EMAIL || '',
   adminPassword: process.env.ADMIN_PASSWORD || '',

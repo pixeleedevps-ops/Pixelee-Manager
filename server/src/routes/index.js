@@ -16,7 +16,6 @@ export function buildRoutes() {
   // ── Público (sin sesión) ──────────────────────────────────────────────────
   const authPublic = Router();
   authPublic.post('/login', checkLoginAttempts, wrap(auth.login));
-  authPublic.post('/signup', wrap(auth.signup));
   authPublic.post('/refresh', wrap(auth.refresh));
   api.use('/auth', authPublic);
 
