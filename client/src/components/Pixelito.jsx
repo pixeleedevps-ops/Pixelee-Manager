@@ -4,7 +4,7 @@ import pixelitoSvg from '../assets/pixelito.svg?raw';
 const ERROR_HOLD_MS = 1500;
 const BLINK_MS = 170;
 
-export default function Pixelito({ size = 'compact', error = false }) {
+export default function Pixelito({ size = 'compact', error = false, followCursor = true }) {
   const figureRef = useRef(null);
   const errorTimerRef = useRef(null);
   const blinkTimerRef = useRef(null);
@@ -72,7 +72,7 @@ export default function Pixelito({ size = 'compact', error = false }) {
     const onPointerMove = (event) => {
       credentialHovered.current = isCredential(event.target);
       updateMood();
-      if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+      if (!followCursor || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
 
       const figure = figureRef.current;
       if (!figure) return;
@@ -144,7 +144,7 @@ export default function Pixelito({ size = 'compact', error = false }) {
       window.clearTimeout(errorTimerRef.current);
       window.clearTimeout(blinkTimerRef.current);
     };
-  }, []);
+  }, [followCursor]);
 
   return (
     <div

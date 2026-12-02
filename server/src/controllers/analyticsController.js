@@ -2,6 +2,7 @@ import {
   getDashboard, getAccountingOverview, getManagementOverview,
   getMarketingOverview, getClientFinancials, getProjectFinancials,
   getDashboardSummary, getDashboardDetails,
+  getSalesOverview,
 } from '../services/analytics.js';
 import { distributeProfits, computeDocumentTotals } from '../services/finance.js';
 
@@ -37,8 +38,20 @@ export async function management(req, res) {
 }
 
 /** GET /api/marketing/overview */
-export async function marketing(_req, res) {
+export async function marketing(req, res) {
+  if (!check(req, res, 'marketing.view')) return;
   return res.json(await getMarketingOverview());
+}
+
+export async function sales(req, res) {
+  if (!check(req, res, 'sales.view')) return;
+  const validDate = (value) => !value || /^\d{4}-\d{2}-\d{2}$/.test(value);
+  const from = String(req.query.from || '');
+  const to = String(req.query.to || '');
+  if (!validDate(from) || !validDate(to) || (from && to && from > to)) {
+    return res.status(400).json({ error: 'Selecciona un rango de fechas válido.' });
+  }
+  return res.json(await getSalesOverview(from, to));
 }
 
 /** GET /api/financials/client/:id */

@@ -35,8 +35,8 @@ export default function QuickCreate() {
 
   return (
     <>
-      <Button aria-label="Crear registro" title="Crear registro" className="!px-3 sm:!px-4" onClick={() => setOpen(true)}>
-        <Plus size={16} className="text-[#cef009]" /><span className="hidden sm:inline">Crear</span>
+      <Button aria-label="Crear registro" title="Crear registro" className="group !px-3 transition-colors hover:!bg-[#101208] hover:!text-[#cef009] sm:!px-4" onClick={() => setOpen(true)}>
+        <Plus size={18} strokeWidth={2.5} className="text-[#101208] transition-colors group-hover:text-[#cef009]" /><span className="hidden sm:inline">Crear</span>
       </Button>
       <Modal open={open} onClose={() => { setOpen(false); setQuery(''); }} title="Crear registro">
         <p className="mb-3 text-sm text-slate-500">Elige el tipo de dato. Solo se muestran registros que puedes crear.</p>

@@ -1,14 +1,55 @@
-import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid, PieChart, Pie, Cell } from 'recharts';
-import { fmtMoney, label } from '../lib/format';
+import ChartCanvas, { chartPalette } from './ChartCanvas';
 import { Section } from './OverviewUi';
-
-const COLORS = ['#5170ff', '#cef009', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#06b6d4'];
-const tooltipStyle = { backgroundColor: '#0f172a', border: 'none', borderRadius: 8, color: '#fff', fontSize: 12 };
+import { fmtMoney, label } from '../lib/format';
 
 export function ChannelChart({ rows }) {
-  return <Section title="Inversión por canal"><ResponsiveContainer width="100%" height={240}><BarChart data={rows}><CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" /><XAxis dataKey="channel" tick={{ fontSize: 11 }} /><YAxis tick={{ fontSize: 11 }} /><Tooltip contentStyle={tooltipStyle} formatter={(v) => fmtMoney(v)} /><Bar dataKey="spent" name="Inversión" fill="#5170ff" radius={[4, 4, 0, 0]} /></BarChart></ResponsiveContainer></Section>;
+  const validRows = rows.filter((row) => Number(row.spent) > 0);
+  const data = {
+    labels: validRows.map((row) => label(row.channel || 'Sin canal')),
+    datasets: [{
+      label: 'Inversión',
+      data: validRows.map((row) => Number(row.spent) || 0),
+      backgroundColor: validRows.map((_, index) => chartPalette.segment[index % chartPalette.segment.length]),
+      borderColor: '#10130e',
+      borderWidth: 3,
+      hoverOffset: 7,
+    }],
+  };
+  const options = {
+    cutout: '68%',
+    plugins: {
+      tooltip: { callbacks: { label: (context) => ` ${context.label}: ${fmtMoney(context.raw)}` } },
+    },
+  };
+
+  return <Section title="Inversión por canal">
+    {validRows.length
+      ? <ChartCanvas type="doughnut" data={data} options={options} ariaLabel="Distribución de la inversión de marketing por canal" className="marketing-channel-chart" />
+      : <p className="text-sm text-slate-400">Aún no hay inversión registrada por canal.</p>}
+  </Section>;
 }
 
-export function LeadFunnelChart({ rows }) {
-  return <Section title="Embudo de prospectos"><ResponsiveContainer width="100%" height={240}><PieChart><Pie data={rows} dataKey="count" nameKey="status" outerRadius={85} label={(e) => `${label(e.status)}: ${e.count}`}>{rows.map((_, i) => <Cell key={i} fill={COLORS[i % COLORS.length]} />)}</Pie><Tooltip contentStyle={tooltipStyle} formatter={(v, n) => [v, label(n)]} /></PieChart></ResponsiveContainer></Section>;
+export function CampaignPerformanceChart({ rows }) {
+  const campaigns = [...rows].sort((a, b) => (Number(b.spent) || 0) - (Number(a.spent) || 0)).slice(0, 8);
+  const data = {
+    labels: campaigns.map((campaign) => campaign.name || label(campaign.channel || 'Campaña')),
+    datasets: [
+      { label: 'Presupuesto', data: campaigns.map((campaign) => Number(campaign.budget) || 0), backgroundColor: 'rgba(120, 130, 115, 0.42)', borderRadius: 5, borderSkipped: false, maxBarThickness: 16 },
+      { label: 'Inversión', data: campaigns.map((campaign) => Number(campaign.spent) || 0), backgroundColor: chartPalette.lime, borderRadius: 5, borderSkipped: false, maxBarThickness: 16 },
+    ],
+  };
+  const options = {
+    indexAxis: 'y',
+    scales: {
+      x: { beginAtZero: true, grid: { color: chartPalette.grid, drawBorder: false }, border: { display: false }, ticks: { color: chartPalette.text, callback: (value) => fmtMoney(value), font: { size: 9 } } },
+      y: { grid: { display: false }, border: { display: false }, ticks: { color: chartPalette.text, autoSkip: false, font: { size: 10 } } },
+    },
+    plugins: { tooltip: { callbacks: { label: (context) => ` ${context.dataset.label}: ${fmtMoney(context.raw)}` } } },
+  };
+
+  return <Section title="Presupuesto e inversión por campaña">
+    {campaigns.length
+      ? <ChartCanvas type="bar" data={data} options={options} ariaLabel="Comparación de presupuesto e inversión de las campañas principales" className="campaign-chart" />
+      : <p className="text-sm text-slate-400">Sin campañas para comparar.</p>}
+  </Section>;
 }

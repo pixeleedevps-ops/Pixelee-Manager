@@ -9,6 +9,8 @@ const Clients = lazy(() => import('./pages/Clients'));
 const Accounting = lazy(() => import('./pages/Accounting'));
 const Development = lazy(() => import('./pages/Development'));
 const Marketing = lazy(() => import('./pages/Marketing'));
+const Commercial = lazy(() => import('./pages/Commercial'));
+const ClientServices = lazy(() => import('./pages/ClientServices'));
 const Operations = lazy(() => import('./pages/Operations'));
 const Management = lazy(() => import('./pages/Management'));
 const Settings = lazy(() => import('./pages/Settings'));
@@ -41,6 +43,8 @@ export default function App() {
         <Route path="/desarrollo" element={<Guard perm="projects.view"><Development /></Guard>} />
         <Route path="/proyectos/:id" element={<Guard perm="projects.view"><ProjectDetail /></Guard>} />
         <Route path="/marketing" element={<Guard perm="marketing.view"><Marketing /></Guard>} />
+        <Route path="/comercial" element={<Guard perm="sales.view"><Commercial /></Guard>} />
+        <Route path="/servicios-clientes" element={<Guard perm="services.view"><ClientServices /></Guard>} />
         <Route path="/operaciones" element={<Guard perm="ops.view"><Operations /></Guard>} />
         <Route path="/gerencia" element={<Guard perm="management.view"><Management /></Guard>} />
         <Route path="/configuracion" element={<Guard perm="settings.view"><Settings /></Guard>} />

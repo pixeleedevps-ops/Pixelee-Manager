@@ -16,19 +16,30 @@ export function AuthProvider({ children }) {
   const optionsRequest = useRef(null);
   const bootstrapStarted = useRef(false);
 
-  const loadOptions = useCallback(async (keys = [], force = false) => {
-    const requested = [...new Set(keys)];
+  const loadOptions = useCallback(async (keys = [], force = false, context = {}) => {
+    const contextualKeys = context.lead_id && keys.includes('accepted_quote_id') ? ['accepted_quote_id'] : [];
+    const requested = [...new Set(keys.filter((key) => !contextualKeys.includes(key)))];
     if (force) requested.forEach((key) => { delete optionsCache.current[key]; });
     const missing = requested.filter((key) => !Object.hasOwn(optionsCache.current, key));
-    if (!missing.length) return optionsCache.current;
+    if (!missing.length && !contextualKeys.length) return optionsCache.current;
     if (optionsRequest.current) await optionsRequest.current;
     const stillMissing = missing.filter((key) => !Object.hasOwn(optionsCache.current, key));
-    if (!stillMissing.length) return optionsCache.current;
+    if (!stillMissing.length && !contextualKeys.length) return optionsCache.current;
     try {
-      optionsRequest.current = api('/options', { params: { keys: stillMissing.join(',') } });
-      const data = await optionsRequest.current;
-      optionsCache.current = { ...optionsCache.current, ...(data.options || {}) };
-      setOptions(optionsCache.current);
+      let nextOptions = optionsCache.current;
+      if (stillMissing.length) {
+        optionsRequest.current = api('/options', { params: { keys: stillMissing.join(',') } });
+        const data = await optionsRequest.current;
+        optionsCache.current = { ...optionsCache.current, ...(data.options || {}) };
+        nextOptions = optionsCache.current;
+      }
+      if (contextualKeys.length) {
+        const data = await api('/options', { params: { keys: contextualKeys.join(','), lead_id: context.lead_id } });
+        // This selector depends on the current lead. Keep it out of the global
+        // FK cache so editing a second lead cannot reuse the first lead's quotes.
+        nextOptions = { ...nextOptions, ...(data.options || {}) };
+      }
+      setOptions(nextOptions);
     } catch { /* el formulario mostrará sus errores de carga */ }
     finally { optionsRequest.current = null; }
     return optionsCache.current;

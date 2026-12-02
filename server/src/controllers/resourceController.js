@@ -1,7 +1,7 @@
 import { CATALOG, ENTITIES, publicSchema, ALL_PERMISSIONS } from '../services/catalog.js';
 import * as crud from '../services/crud.js';
 import { getAllOptions } from '../services/options.js';
-import { ROLE_LABELS, hasPermission } from '../middleware/auth.js';
+import { ROLE_LABELS, hasPermission, isGerenciaRole, canAccessCommercial } from '../middleware/auth.js';
 
 function deny(res, perm) {
   return res.status(403).json({ error: `No tienes permisos para esta acción (${perm || 'lectura'}).` });
@@ -15,7 +15,7 @@ function entityOf(req) {
 /** GET /api/schema — catálogo completo para construir la UI desde la BD real. */
 export async function getSchema(req, res) {
   return res.json({
-    entities: ENTITIES.map(publicSchema),
+    entities: ENTITIES.map((entity) => publicSchema(entity, req.user.role)),
     permissions: req.perms,
     role: req.user.role,
     roleLabel: ROLE_LABELS[req.user.role] || req.user.role,
@@ -26,14 +26,16 @@ export async function getSchema(req, res) {
 /** GET /api/options — opciones reales para los selects de FK. */
 export async function getOptions(req, res) {
   const keys = String(req.query.keys || '').split(',').filter(Boolean);
-  return res.json({ options: await getAllOptions(keys) });
+  if (keys.some((key) => ['quote_id', 'accepted_quote_id'].includes(key)) && !canAccessCommercial(req.user.role)) return deny(res, 'commercial.view');
+  return res.json({ options: await getAllOptions(keys, { leadId: req.query.lead_id }) });
 }
 
 /** GET /api/resources/:entity/schema */
 export async function getEntitySchema(req, res) {
-  const schema = publicSchema(req.params.entity);
+  const schema = publicSchema(req.params.entity, req.user.role);
   if (!schema) return res.status(404).json({ error: 'Entidad no encontrada.' });
   const def = entityOf(req);
+  if (def?.module === 'Comercial' && !canAccessCommercial(req.user.role)) return deny(res, 'commercial.view');
   if (def?.view && !hasPermission(req.perms, def.view)) return deny(res, def.view);
   return res.json(schema);
 }
@@ -42,12 +44,16 @@ export async function getEntitySchema(req, res) {
 export async function list(req, res) {
   const def = entityOf(req);
   if (!def) return res.status(404).json({ error: 'Entidad no encontrada.' });
+  if (def.module === 'Comercial' && !canAccessCommercial(req.user.role)) return deny(res, 'commercial.view');
   if (def.view && !hasPermission(req.perms, def.view)) return deny(res, def.view);
+  const filters = { ...req.query };
+  const scopedDepartment = { marketing: 'Marketing', desarrollo: 'Desarrollo', soporte: 'Operaciones' }[req.user.role];
+  if (req.params.entity === 'client_service_engagements' && scopedDepartment) filters.department = scopedDepartment;
   const data = await crud.list(req.params.entity, {
     q: req.query.q || '',
     page: req.query.page || 1,
     pageSize: req.query.pageSize || 25,
-    filters: req.query,
+    filters,
     all: req.query.all === 'true',
   });
   return res.json(data);
@@ -57,24 +63,52 @@ export async function list(req, res) {
 export async function detail(req, res) {
   const def = entityOf(req);
   if (!def) return res.status(404).json({ error: 'Entidad no encontrada.' });
+  if (def.module === 'Comercial' && !canAccessCommercial(req.user.role)) return deny(res, 'commercial.view');
   if (def.view && !hasPermission(req.perms, def.view)) return deny(res, def.view);
-  return res.json(await crud.detail(req.params.entity, req.params.id, { includeRelations: req.query.includeRelated !== 'false' }));
+  const result = await crud.detail(req.params.entity, req.params.id, { includeRelations: req.query.includeRelated !== 'false' });
+  if (!canAccessService(req.params.entity, result?.item, req.user.role)) return deny(res, 'services.view');
+  if (result?.related?.client_service_engagements) {
+    if (!hasPermission(req.perms, 'services.view')) delete result.related.client_service_engagements;
+    else result.related.client_service_engagements = scopedServices(result.related.client_service_engagements, req.user.role);
+  }
+  return res.json(result);
+}
+
+function canAccessService(entity, row, role) {
+  if (entity !== 'client_service_engagements' || !row) return true;
+  const department = { marketing: 'Marketing', desarrollo: 'Desarrollo', soporte: 'Operaciones' }[role];
+  return !department || row.department === department;
+}
+
+function scopedServices(rows, role) {
+  const department = { marketing: 'Marketing', desarrollo: 'Desarrollo', soporte: 'Operaciones' }[role];
+  return department ? rows.filter((row) => row.department === department) : rows;
 }
 
 export async function related(req, res) {
   const def = entityOf(req);
   if (!def) return res.status(404).json({ error: 'Entidad no encontrada.' });
+  if (def.module === 'Comercial' && !canAccessCommercial(req.user.role)) return deny(res, 'commercial.view');
   if (def.view && !hasPermission(req.perms, def.view)) return deny(res, def.view);
-  return res.json({ items: await crud.related(req.params.entity, req.params.id, req.params.relation) });
+  if (req.params.entity === 'client_service_engagements') {
+    const parent = await crud.get(req.params.entity, req.params.id);
+    if (!canAccessService(req.params.entity, parent, req.user.role)) return deny(res, 'services.view');
+  }
+  if (req.params.relation === 'client_service_engagements' && !hasPermission(req.perms, 'services.view')) return deny(res, 'services.view');
+  let items = await crud.related(req.params.entity, req.params.id, req.params.relation);
+  if (req.params.relation === 'client_service_engagements') items = scopedServices(items, req.user.role);
+  return res.json({ items });
 }
 
 /** GET /api/resources/:entity/:id */
 export async function get(req, res) {
   const def = entityOf(req);
   if (!def) return res.status(404).json({ error: 'Entidad no encontrada.' });
+  if (def.module === 'Comercial' && !canAccessCommercial(req.user.role)) return deny(res, 'commercial.view');
   if (def.view && !hasPermission(req.perms, def.view)) return deny(res, def.view);
   const row = await crud.get(req.params.entity, req.params.id);
   if (!row) return res.status(404).json({ error: 'Registro no encontrado.' });
+  if (!canAccessService(req.params.entity, row, req.user.role)) return deny(res, 'services.view');
   return res.json({ item: row });
 }
 
@@ -82,7 +116,10 @@ export async function get(req, res) {
 export async function create(req, res) {
   const def = entityOf(req);
   if (!def) return res.status(404).json({ error: 'Entidad no encontrada.' });
+  if (def.module === 'Comercial' && !canAccessCommercial(req.user.role)) return deny(res, 'commercial.manage');
   if (!def.manage || !hasPermission(req.perms, def.manage)) return deny(res, def.manage);
+  const scopedDepartment = { marketing: 'Marketing', desarrollo: 'Desarrollo', soporte: 'Operaciones' }[req.user.role];
+  if (req.params.entity === 'client_service_engagements' && scopedDepartment && req.body?.department !== scopedDepartment) return deny(res, 'services.manage');
   const row = await crud.create(req.params.entity, req.body, req.user);
   return res.status(201).json({ item: row });
 }
@@ -91,8 +128,14 @@ export async function create(req, res) {
 export async function update(req, res) {
   const def = entityOf(req);
   if (!def) return res.status(404).json({ error: 'Entidad no encontrada.' });
+  if (def.module === 'Comercial' && !canAccessCommercial(req.user.role)) return deny(res, 'commercial.manage');
   if (!def.manage || !hasPermission(req.perms, def.manage)) return deny(res, def.manage);
+  const before = req.params.entity === 'client_service_engagements' ? await crud.get(req.params.entity, req.params.id) : null;
+  if (before && !canAccessService(req.params.entity, before, req.user.role)) return deny(res, 'services.manage');
+  const scopedDepartment = { marketing: 'Marketing', desarrollo: 'Desarrollo', soporte: 'Operaciones' }[req.user.role];
+  if (req.params.entity === 'client_service_engagements' && scopedDepartment && req.body?.department && req.body.department !== scopedDepartment) return deny(res, 'services.manage');
   const row = await crud.update(req.params.entity, req.params.id, req.body, req.user);
+  if (!canAccessService(req.params.entity, row, req.user.role)) return deny(res, 'services.manage');
   return res.json({ item: row });
 }
 
@@ -100,6 +143,13 @@ export async function update(req, res) {
 export async function remove(req, res) {
   const def = entityOf(req);
   if (!def) return res.status(404).json({ error: 'Entidad no encontrada.' });
-  if (!def.manage || !hasPermission(req.perms, def.manage)) return deny(res, def.manage);
-  return res.json(await crud.remove(req.params.entity, req.params.id));
+  if (def.module === 'Comercial' && !canAccessCommercial(req.user.role)) return deny(res, 'commercial.manage');
+  if (req.params.entity === 'clients') {
+    if (!def.deleteRoles?.includes(req.user.role)) return deny(res, 'clients.delete');
+  } else if (!def.manage || !hasPermission(req.perms, def.manage)) return deny(res, def.manage);
+  if (req.params.entity === 'client_service_engagements') {
+    const row = await crud.get(req.params.entity, req.params.id);
+    if (!canAccessService(req.params.entity, row, req.user.role)) return deny(res, 'services.manage');
+  }
+  return res.json(await crud.remove(req.params.entity, req.params.id, req.user));
 }

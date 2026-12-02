@@ -9,6 +9,7 @@ export default function Development() {
       overview={<DevelopmentOverview />}
       tabs={[
         { id: 'projects', label: 'Proyectos', group: 'Proyectos', entity: 'projects', display: 'cards', summaryFields: ['project_name', 'client_id', 'status', 'priority', 'estimated_delivery_date'] },
+        { id: 'client_services', label: 'Servicios de clientes', group: 'Proyectos', entity: 'client_service_engagements', defaultFilters: { department: 'Desarrollo' } },
         { id: 'services', label: 'Servicios del proyecto', group: 'Proyectos', entity: 'project_services' },
         { id: 'tasks', label: 'Tareas', group: 'Ejecución', entity: 'tasks' },
         { id: 'deliveries', label: 'Entregables', group: 'Ejecución', entity: 'deliveries' },

@@ -68,7 +68,9 @@ export async function api(path, { method = 'GET', body, params, retry = true, si
       signal,
     });
   } catch (error) {
-    if (error?.name === 'AbortError') throw new ApiError('La solicitud fue cancelada.', 0);
+    // Abortar una petición al cambiar de módulo es el flujo normal de React.
+    // Conserva AbortError para que la vista lo ignore en lugar de mostrarlo como fallo.
+    if (error?.name === 'AbortError') throw error;
     throw new ApiError(
       `No se pudo conectar con el servidor (${API_BASE_URL || 'el mismo dominio'}). Comprueba que la aplicación esté activa y revisa CORS, DNS y conexión HTTPS.`,
       0,

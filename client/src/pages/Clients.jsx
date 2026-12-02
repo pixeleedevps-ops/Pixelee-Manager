@@ -5,7 +5,7 @@ export default function Clients() {
   return (
     <ModulePage
       title="Clientes"
-      description="Empresas, contactos y documentos. Los proyectos y otros datos relacionados se abren desde la ficha del cliente."
+      description="Cartera completa creada desde Comercial. Filtra por área de servicio y consulta la ficha para ver contactos y trabajo relacionado."
       overview={<ClientsOverview />}
       tabs={[
         { id: 'clients', label: 'Cartera de clientes', group: 'Cartera', entity: 'clients', display: 'cards', summaryFields: ['company_name', 'client_type', 'email', 'city', 'status'] },

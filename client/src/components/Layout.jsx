@@ -2,16 +2,17 @@ import { useState } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard, Users, Calculator, Code2, Megaphone, Briefcase,
-  Settings, LogOut, Menu, Globe2,
+  Settings, LogOut, Menu, Globe2, Handshake,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { ROLE_LABELS } from '../lib/format';
 import QuickCreate from './QuickCreate';
-import Pixelito from './Pixelito';
 
 const NAV = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard, perm: 'dashboard.view', end: true },
   { to: '/clientes', label: 'Clientes', icon: Users, perm: 'clients.view' },
+  { to: '/comercial', label: 'Comercial', icon: Handshake, perm: 'sales.view' },
+  { to: '/servicios-clientes', label: 'Servicios de clientes', icon: Briefcase, perm: 'services.view' },
   { to: '/contabilidad', label: 'Contabilidad', icon: Calculator, perm: 'accounting.view' },
   { to: '/desarrollo', label: 'Desarrollo', icon: Code2, perm: 'projects.view' },
   { to: '/marketing', label: 'Marketing', icon: Megaphone, perm: 'marketing.view' },
@@ -58,7 +59,7 @@ export default function Layout() {
             title={compact ? item.label : undefined}
             className={({ isActive }) =>
               `flex items-center border-l-2 ${compact ? 'justify-center' : 'gap-3'} px-3 py-2.5 rounded-r-xl rounded-l-md text-sm font-medium transition ${
-                isActive ? 'bg-white/10 text-white' : 'text-slate-400 hover:text-white hover:bg-white/5'
+                isActive ? 'bg-[#b4ff1e] text-[#101208]' : 'text-slate-400 hover:text-white hover:bg-white/5'
               } ${isActive ? 'border-[#cef009]' : 'border-transparent'}`
             }
           >
@@ -88,7 +89,7 @@ export default function Layout() {
   );
 
   return (
-    <div className="min-h-screen flex bg-[#f3f5f8]">
+    <div className="app-shell min-h-screen flex bg-[#f3f5f8]">
       <aside className={`hidden lg:flex shrink-0 bg-[#09090b] flex-col fixed inset-y-0 z-40 transition-[width] duration-200 ${expanded ? 'w-60' : 'w-[76px]'}`}>{sidebar(!expanded)}</aside>
       {open && (
         <div className="fixed inset-0 z-40 lg:hidden">
@@ -97,7 +98,7 @@ export default function Layout() {
         </div>
       )}
       <div className={`flex-1 flex flex-col min-w-0 transition-[margin] duration-200 ${expanded ? 'lg:ml-60' : 'lg:ml-[76px]'}`}>
-        <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200 px-4 sm:px-6 py-3 flex items-center justify-between gap-3">
+        <header className="app-header sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200 px-4 sm:px-6 py-3 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <button className="p-2 rounded-xl hover:bg-slate-100 text-slate-600" onClick={() => window.innerWidth >= 1024 ? setExpanded((v) => !v) : setOpen(true)} aria-label="Abrir o cerrar menú" title="Menú">
               <Menu size={19} />
@@ -108,18 +109,17 @@ export default function Layout() {
             </div>
           </div>
           <div className="flex items-center gap-3">
-            <Pixelito />
             <QuickCreate />
             <div className="hidden sm:flex items-center gap-2 text-xs text-slate-500 bg-slate-100 px-3 py-1.5 rounded-full">
               <span className="w-2 h-2 rounded-full bg-emerald-500" />
               Sesión activa
             </div>
-          <div className="w-9 h-9 rounded-full bg-[#5170ff] text-white flex items-center justify-center text-xs font-bold ring-2 ring-[#cef009]/70">
+          <div className="w-9 h-9 rounded-full bg-[#5170ff] text-white flex items-center justify-center text-xs font-bold ring-2 ring-[#b4ff1e]/70">
               {(user?.full_name || '?').slice(0, 2).toUpperCase()}
             </div>
           </div>
         </header>
-        <main className="flex-1 p-4 sm:p-6 lg:p-7 max-w-[1800px] w-full mx-auto"><Outlet /></main>
+        <main className="app-content flex-1 p-4 sm:p-6 lg:p-7 max-w-[1800px] w-full mx-auto"><Outlet /></main>
       </div>
     </div>
   );
