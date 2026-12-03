@@ -30,6 +30,7 @@ export function buildRoutes() {
   // Catálogo del esquema real y opciones de FK (para formularios dinámicos)
   api.get('/schema', wrap(res.getSchema));
   api.get('/options', wrap(res.getOptions));
+  api.get('/commercial/client-search', wrap(res.findClientsByNit));
 
   // CRUD genérico sobre las 37 entidades del esquema real
   const resources = Router();

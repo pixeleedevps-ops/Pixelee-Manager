@@ -4,6 +4,7 @@ import { CalendarDays, Target, BadgeCheck, CircleDollarSign } from 'lucide-react
 import { get } from '../lib/api';
 import { fmtMoney, fmtNum } from '../lib/format';
 import { StatCard, Spinner } from '../components/ui';
+import DataTable from '../components/DataTable';
 import { Section } from '../components/OverviewUi';
 
 const SalesPipelineChart = lazy(() => import('../components/SalesCharts'));
@@ -72,7 +73,19 @@ export default function SalesOverview() {
       </section>
       <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
         <div className="border-b border-slate-100 px-5 py-4"><h2 className="text-sm font-bold text-slate-800">Resultados por mes</h2><p className="mt-1 text-xs text-slate-500">{data.from} — {data.to}</p></div>
-        <div className="overflow-x-auto"><table className="w-full min-w-[680px] text-sm"><thead className="bg-slate-50 text-left text-xs uppercase text-slate-500"><tr><th className="px-4 py-3">Mes</th><th className="px-4 py-3">Leads recibidos</th><th className="px-4 py-3">Ganados</th><th className="px-4 py-3">Perdidos</th><th className="px-4 py-3">Valor cotizado</th></tr></thead><tbody className="divide-y divide-slate-100">{data.monthly.map((row) => <tr key={row.month}><td className="px-4 py-3 font-medium">{new Intl.DateTimeFormat('es-CO', { month: 'long', year: 'numeric' }).format(new Date(`${row.month}-01T12:00:00`))}</td><td className="px-4 py-3">{fmtNum(row.leads_received)}</td><td className="px-4 py-3">{fmtNum(row.leads_won)}</td><td className="px-4 py-3">{fmtNum(row.leads_lost)}</td><td className="px-4 py-3 font-semibold">{fmtMoney(row.quoted_value)}</td></tr>)}</tbody></table></div>
+        <DataTable
+          rows={data.monthly}
+          height="380px"
+          pageSizeOptions={[5, 10, 25, 50]}
+          getRowId={(row) => row.month}
+          columns={[
+            { field: 'month', headerName: 'Mes', minWidth: 180, flex: 1, renderCell: ({ value }) => <span className="font-medium">{new Intl.DateTimeFormat('es-CO', { month: 'long', year: 'numeric' }).format(new Date(`${value}-01T12:00:00`))}</span> },
+            { field: 'leads_received', headerName: 'Leads recibidos', type: 'number', minWidth: 150, flex: 1, renderCell: ({ value }) => fmtNum(value) },
+            { field: 'leads_won', headerName: 'Ganados', type: 'number', minWidth: 120, flex: 1, renderCell: ({ value }) => fmtNum(value) },
+            { field: 'leads_lost', headerName: 'Perdidos', type: 'number', minWidth: 120, flex: 1, renderCell: ({ value }) => fmtNum(value) },
+            { field: 'quoted_value', headerName: 'Valor cotizado', type: 'number', minWidth: 170, flex: 1, renderCell: ({ value }) => <span className="font-semibold tabular-nums">{fmtMoney(value)}</span> },
+          ]}
+        />
       </section>
     </>}
   </div>;

@@ -7,12 +7,45 @@ const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const isCommercialRole = (role) => ['direccion', 'gerencia', 'comercial'].includes(role);
 const SALES_PHASES = ['prospecto_recibido', 'contacto_calificacion', 'alcance_definido', 'propuesta_aprobada', 'contrato_firmado', 'anticipo_confirmado', 'ganado', 'perdido'];
 const SALES_STATUS_BY_PHASE = { prospecto_recibido: 'nuevo', contacto_calificacion: 'contactado', alcance_definido: 'calificado', propuesta_aprobada: 'propuesta', contrato_firmado: 'propuesta', anticipo_confirmado: 'propuesta' };
+const normalizeNit = (value) => String(value ?? '').replace(/\D/g, '');
+const LEAD_EDIT_FIELDS_BY_PHASE = [
+  ['company_name', 'contact_name', 'email', 'phone', 'source', 'interest', 'assigned_to', 'notes'],
+  ['approximate_budget', 'estimated_timeline', 'decision_maker', 'meeting_date', 'meeting_summary', 'notes'],
+  ['notes'],
+  ['destination_areas', 'agreed_scope', 'accepted_quote_id', 'notes'],
+  ['contract_amount', 'contract_url', 'contract_sent_at', 'contract_signed_at', 'notes'],
+  ['status', 'deposit_percentage', 'deposit_received', 'deposit_confirmed_at', 'deposit_receipt_url', 'notes'],
+];
 
 function bad(message, details) {
   const e = new Error(message);
   e.status = 400;
   if (details) e.details = details;
   return e;
+}
+
+async function syncLeadContact(client, lead, clientId) {
+  let contact;
+  if (lead.email) {
+    const found = await client.query(`select id from public.contactos where cliente_id=$1
+      and lower(btrim(coalesce(correo_electronico,'')))=lower(btrim($2))
+      order by es_contacto_principal desc, fecha_creacion asc limit 1`, [clientId, lead.email]);
+    contact = found.rows[0];
+  }
+  if (!contact && lead.contact_name) {
+    const found = await client.query(`select id from public.contactos where cliente_id=$1
+      and lower(btrim(coalesce(nombre_completo,'')))=lower(btrim($2))
+      order by es_contacto_principal desc, fecha_creacion asc limit 1`, [clientId, lead.contact_name]);
+    contact = found.rows[0];
+  }
+  if (contact) {
+    await client.query(`update public.contactos set nombre_completo=$1, correo_electronico=$2, telefono=$3 where id=$4 and cliente_id=$5`,
+      [lead.contact_name, lead.email || null, lead.phone || null, contact.id, clientId]);
+  } else if (lead.contact_name) {
+    const primary = await client.query('select id from public.contactos where cliente_id=$1 and es_contacto_principal=true limit 1', [clientId]);
+    await client.query(`insert into public.contactos (cliente_id,nombre_completo,correo_electronico,telefono,es_contacto_principal)
+      values ($1,$2,$3,$4,$5)`, [clientId, lead.contact_name, lead.email || null, lead.phone || null, !primary.rowCount]);
+  }
 }
 
 function getDef(entity) {
@@ -204,6 +237,21 @@ export async function get(entity, id) {
   } catch (e) { throw mapDbError(e); }
 }
 
+export async function findClientsByNit(value) {
+  const nit = normalizeNit(value);
+  if (nit.length < 5) return [];
+  return query(`select c.id, c.nombre_empresa as company_name, c.tipo_documento as document_type,
+      c.numero_documento as document_number, c.correo_electronico as email, c.telefono as phone,
+      c.ciudad as city, c.direccion as address, p.nombre_completo as contact_name
+    from public.clientes c
+    left join lateral (select nombre_completo from public.contactos where cliente_id=c.id
+      order by es_contacto_principal desc, fecha_creacion asc limit 1) p on true
+    where upper(btrim(coalesce(c.tipo_documento,'')))='NIT'
+      and regexp_replace(coalesce(c.numero_documento,''),'[^0-9]','','g') like $1
+    order by case when regexp_replace(coalesce(c.numero_documento,''),'[^0-9]','','g')=$2 then 0 else 1 end,
+      c.fecha_creacion desc limit 8`, [`${nit}%`, nit]);
+}
+
 function columnsForInsert(def, data, user) {
   const cols = Object.keys(data).filter((k) => data[k] !== null);
   const values = cols.map((c) => data[c]);
@@ -239,8 +287,15 @@ export async function create(entity, body, user) {
     throw e;
   }
   const data = normalize(entity, body);
+  const clientProfile = body?.clientProfile && typeof body.clientProfile === 'object' ? body.clientProfile : {};
+  const clientDocumentNumber = String(clientProfile.document_number ?? '').trim();
+  const clientCity = String(clientProfile.city ?? '').trim();
+  const clientAddress = String(clientProfile.address ?? '').trim();
   if (entity === 'leads' && ((data.status && data.status !== 'nuevo') || (data.sales_phase && data.sales_phase !== 'prospecto_recibido'))) {
     throw bad('Una oportunidad nueva debe iniciar en la fase Prospecto recibido. Avánzala desde Comercial conforme completes cada requisito.');
+  }
+  if (entity === 'leads' && !normalizeNit(clientDocumentNumber)) {
+    throw bad('Registra el NIT de la empresa en la Fase 1 para identificar o crear su cliente principal.');
   }
   if (entity === 'client_service_engagements') {
     if (data.department === 'Desarrollo' && !data.project_id) throw bad('Los servicios de Desarrollo deben vincularse a un proyecto.');
@@ -258,19 +313,70 @@ export async function create(entity, body, user) {
         const inserted = await client.query(sql, values);
         const lead = inserted.rows[0];
         const companyName = lead.company_name || lead.contact_name;
-        const createdClient = await client.query(`insert into public.clientes
-          (codigo_cliente,nombre_empresa,tipo_cliente,correo_electronico,telefono,estado,observaciones,creado_por)
-          values ($1,$2,'empresa',$3,$4,'prospecto',$5,$6) returning id`,
-        [`CLI-${randomUUID().slice(0, 8).toUpperCase()}`, companyName, lead.email || null, lead.phone || null,
-          `Creado desde Comercial. Oportunidad ${lead.id}.`, user?.id || null]);
-        const clientId = createdClient.rows[0].id;
-        await client.query(`insert into public.contactos
-          (cliente_id,nombre_completo,correo_electronico,telefono,es_contacto_principal)
-          values ($1,$2,$3,$4,true)`,
-        [clientId, lead.contact_name, lead.email || null, lead.phone || null]);
-        const linked = await client.query(`update public.prospectos set cliente_convertido_id=$1 where id=$2 returning ${selectColumns(entity)}`,
-          [clientId, lead.id]);
-        return linked.rows[0];
+        const nit = normalizeNit(clientDocumentNumber);
+        await client.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [`cliente-nit:${nit}`]);
+        const matchingClients = await client.query(`select id, nombre_empresa, direccion, ciudad
+          from public.clientes
+          where upper(btrim(coalesce(tipo_documento, ''))) = 'NIT'
+            and regexp_replace(coalesce(numero_documento, ''), '[^0-9]', '', 'g') = $1
+          order by fecha_creacion asc
+          limit 2`, [nit]);
+        if (matchingClients.rows.length > 1) {
+          throw bad('Ya hay más de un cliente con ese NIT. Gerencia debe consolidar esas fichas antes de crear la oportunidad.');
+        }
+
+        let clientId;
+        let clientName;
+        let clientAction;
+        if (matchingClients.rows.length === 1) {
+          const matched = matchingClients.rows[0];
+          clientId = matched.id;
+          clientName = matched.nombre_empresa;
+          clientAction = 'linked';
+          await client.query(`update public.clientes
+            set direccion = coalesce(nullif(btrim(direccion), ''), $1),
+                ciudad = coalesce(nullif(btrim(ciudad), ''), $2)
+            where id = $3`, [clientAddress || null, clientCity || null, clientId]);
+        } else {
+          const createdClient = await client.query(`insert into public.clientes
+            (codigo_cliente,nombre_empresa,tipo_cliente,tipo_documento,numero_documento,correo_electronico,telefono,direccion,ciudad,estado,observaciones,creado_por)
+            values ($1,$2,'empresa','NIT',$3,$4,$5,$6,$7,'prospecto',$8,$9) returning id, nombre_empresa`,
+          [`CLI-${randomUUID().slice(0, 8).toUpperCase()}`, companyName, clientDocumentNumber, lead.email || null, lead.phone || null,
+            clientAddress || null, clientCity || null, `Creado desde Comercial. Oportunidad ${lead.id}.`, user?.id || null]);
+          clientId = createdClient.rows[0].id;
+          clientName = createdClient.rows[0].nombre_empresa;
+          clientAction = 'created';
+        }
+
+        let contact = null;
+        if (lead.email) {
+          const result = await client.query(`select id from public.contactos
+            where cliente_id=$1 and lower(btrim(coalesce(correo_electronico, ''))) = lower(btrim($2))
+            order by es_contacto_principal desc, fecha_creacion asc limit 1`, [clientId, lead.email]);
+          contact = result.rows[0] || null;
+        }
+        if (!contact && lead.contact_name) {
+          const result = await client.query(`select id from public.contactos
+            where cliente_id=$1 and lower(btrim(coalesce(nombre_completo, ''))) = lower(btrim($2))
+              and coalesce(btrim(telefono), '') = coalesce(btrim($3), '')
+            order by es_contacto_principal desc, fecha_creacion asc limit 1`, [clientId, lead.contact_name, lead.phone || null]);
+          contact = result.rows[0] || null;
+        }
+        let contactId = contact?.id;
+        if (contactId) {
+          await client.query(`update public.contactos set nombre_completo=$1, correo_electronico=$2, telefono=$3 where id=$4`,
+            [lead.contact_name, lead.email || null, lead.phone || null, contactId]);
+        } else {
+          const createdContact = await client.query(`insert into public.contactos
+            (cliente_id,nombre_completo,correo_electronico,telefono,es_contacto_principal)
+            values ($1,$2,$3,$4,$5) returning id`,
+          [clientId, lead.contact_name, lead.email || null, lead.phone || null, clientAction === 'created']);
+          contactId = createdContact.rows[0].id;
+        }
+        const linked = await client.query(`update public.prospectos
+          set cliente_convertido_id=$1 where id=$2 returning ${selectColumns(entity)}`,
+        [clientId, lead.id]);
+        return { ...linked.rows[0], client_link: { action: clientAction, name: clientName } };
       });
     }
     return await queryOne(sql, values);
@@ -326,6 +432,17 @@ export async function update(entity, id, body, user) {
       if (changed) throw bad('El alcance, el área, el contrato y el anticipo quedan bloqueados después de entregar el cliente al equipo.');
     }
     const merged = { ...current, ...data };
+    const currentPhaseIndex = SALES_PHASES.indexOf(current.sales_phase || 'prospecto_recibido');
+    const editablePhaseIndex = Math.max(0, Math.min(5, currentPhaseIndex < 0 ? 5 : currentPhaseIndex));
+    const editableFields = new Set([
+      ...LEAD_EDIT_FIELDS_BY_PHASE.slice(0, editablePhaseIndex + 1).flat(),
+      'sales_phase',
+    ]);
+    const blockedField = Object.keys(data).find((field) => !editableFields.has(field));
+    if (blockedField) {
+      const fieldLabel = def.fields[blockedField]?.[1] || blockedField;
+      throw bad(`No puedes editar «${fieldLabel}» hasta llegar a la fase correspondiente.`);
+    }
     if (Object.hasOwn(data, 'status') && data.status !== current.status && !['ganado', 'perdido'].includes(data.status)) {
       throw bad('El estado comercial se actualiza desde la fase del pipeline.');
     }
@@ -337,22 +454,29 @@ export async function update(entity, id, body, user) {
     if (data.sales_phase && data.sales_phase !== current.sales_phase) {
       const nextIndex = SALES_PHASES.indexOf(data.sales_phase);
       if (data.sales_phase === 'ganado' || data.sales_phase === 'perdido') throw bad('Usa el Estado comercial para cerrar la oportunidad como Ganado o Perdido.');
-      if (nextIndex !== phaseIndex + 1) throw bad('Avanza una fase a la vez y completa sus requisitos.');
-      if (current.sales_phase === 'contacto_calificacion' && (!merged.meeting_date || !merged.meeting_summary || !merged.interest || Number(merged.approximate_budget) <= 0 || !merged.estimated_timeline || !merged.decision_maker)) {
-        throw bad('Completa la necesidad, el presupuesto aproximado, el plazo, la persona que decide, la fecha y hora de reunión y su resumen antes de avanzar.');
+      if (Math.abs(nextIndex - phaseIndex) !== 1 || nextIndex < 0 || nextIndex > SALES_PHASES.indexOf('anticipo_confirmado')) {
+        throw bad('Puedes mover la oportunidad solo una fase a la vez.');
       }
-      if (current.sales_phase === 'alcance_definido') {
-        const quote = await queryOne('select id from public.cotizaciones where prospecto_id=$1 and estado=\'aceptada\' limit 1', [id]);
-        if (!quote) throw bad('Completa la cotización en Fase 3, envíala y espera su aceptación antes de avanzar a la Fase 4.');
+      if (nextIndex < phaseIndex && (current.handed_off_at || ['ganado', 'perdido'].includes(current.status))) {
+        throw bad('Una oportunidad cerrada o entregada al equipo no se puede devolver de fase.');
       }
-      if (current.sales_phase === 'propuesta_aprobada') {
-        const areas = merged.destination_areas?.length ? merged.destination_areas : (merged.destination_area ? [merged.destination_area] : []);
-        if (!areas.length || !merged.agreed_scope || !merged.accepted_quote_id) throw bad('Define el área, el alcance acordado y selecciona la cotización aceptada antes de avanzar.');
-        const quote = await queryOne('select id from public.cotizaciones where id=$1 and prospecto_id=$2 and estado=\'aceptada\'', [merged.accepted_quote_id, id]);
-        if (!quote) throw bad('Selecciona una cotización aceptada que pertenezca a esta oportunidad.');
-      }
-      if (current.sales_phase === 'contrato_firmado' && (!merged.contract_url || !merged.contract_sent_at || !merged.contract_signed_at || Number(merged.contract_amount) <= 0)) {
-        throw bad('Registra el enlace del contrato, fecha de envío, firma y valor acordado para pasar a la fase de anticipo.');
+      if (nextIndex > phaseIndex) {
+        if (current.sales_phase === 'contacto_calificacion' && (!merged.meeting_date || !merged.meeting_summary || !merged.interest || Number(merged.approximate_budget) <= 0 || !merged.estimated_timeline || !merged.decision_maker)) {
+          throw bad('Completa la necesidad, el presupuesto aproximado, el plazo, la persona que decide, la fecha y hora de reunión y su resumen antes de avanzar.');
+        }
+        if (current.sales_phase === 'alcance_definido') {
+          const quote = await queryOne('select id from public.cotizaciones where prospecto_id=$1 and estado=\'aceptada\' limit 1', [id]);
+          if (!quote) throw bad('Completa la cotización en Fase 3, envíala y espera su aceptación antes de avanzar a la Fase 4.');
+        }
+        if (current.sales_phase === 'propuesta_aprobada') {
+          const areas = merged.destination_areas?.length ? merged.destination_areas : (merged.destination_area ? [merged.destination_area] : []);
+          if (!areas.length || !merged.agreed_scope || !merged.accepted_quote_id) throw bad('Define el área, el alcance acordado y selecciona la cotización aceptada antes de avanzar.');
+          const quote = await queryOne('select id from public.cotizaciones where id=$1 and prospecto_id=$2 and estado=\'aceptada\'', [merged.accepted_quote_id, id]);
+          if (!quote) throw bad('Selecciona una cotización aceptada que pertenezca a esta oportunidad.');
+        }
+        if (current.sales_phase === 'contrato_firmado' && (!merged.contract_url || !merged.contract_sent_at || !merged.contract_signed_at || Number(merged.contract_amount) <= 0)) {
+          throw bad('Registra el enlace del contrato, fecha de envío, firma y valor acordado para pasar a la fase de anticipo.');
+        }
       }
       data.status = SALES_STATUS_BY_PHASE[data.sales_phase] || current.status;
     }
@@ -396,6 +520,25 @@ export async function update(entity, id, body, user) {
   const set = cols.map((c, i) => `${dbColumn(entity, c)} = $${i + 1}`).join(', ');
   const sql = `update public.${dbTable(entity, def)} set ${set} where id = $${cols.length + 1} returning ${selectColumns(entity)}`;
   try {
+    if (entity === 'clients' && ('document_type' in data || 'document_number' in data)) {
+      return await withTransaction(async (client) => {
+        const current = await client.query('select id, tipo_documento, numero_documento from public.clientes where id=$1', [id]);
+        if (!current.rows[0]) { const e = new Error('Registro no encontrado.'); e.status = 404; throw e; }
+        const documentType = Object.hasOwn(data, 'document_type') ? data.document_type : current.rows[0].tipo_documento;
+        const documentNumber = Object.hasOwn(data, 'document_number') ? data.document_number : current.rows[0].numero_documento;
+        const nit = normalizeNit(documentNumber);
+        if (String(documentType || '').trim().toUpperCase() === 'NIT' && nit) {
+          await client.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [`cliente-nit:${nit}`]);
+          const duplicate = await client.query(`select id from public.clientes
+            where id<>$1 and upper(btrim(coalesce(tipo_documento, '')))='NIT'
+              and regexp_replace(coalesce(numero_documento, ''), '[^0-9]', '', 'g')=$2
+            limit 1`, [id, nit]);
+          if (duplicate.rowCount) throw bad('Ya existe otra ficha con ese NIT. Usa la ficha principal existente o consolida el duplicado antes de cambiarlo.');
+        }
+        const updated = await client.query(sql, [...values, id]);
+        return updated.rows[0];
+      });
+    }
     if (entity === 'leads' && data.status === 'ganado') {
       return await withTransaction(async (client) => {
         const updated = await client.query(`${sql}`, [...values, id]);
@@ -404,20 +547,10 @@ export async function update(entity, id, body, user) {
         if (row.handed_off_at) return row;
         let clientId = row.converted_client_id;
         if (!clientId) {
-          const createdClient = await client.query(`insert into public.clientes
-            (codigo_cliente,nombre_empresa,tipo_cliente,correo_electronico,telefono,estado,observaciones,creado_por)
-            values ($1,$2,'empresa',$3,$4,'activo',$5,$6) returning id`,
-          [`CLI-${randomUUID().slice(0, 8).toUpperCase()}`, row.company_name || row.contact_name, row.email, row.phone,
-            `Creado desde oportunidad comercial ${row.id}.`, user?.id || null]);
-          clientId = createdClient.rows[0].id;
+          throw bad('Esta oportunidad no tiene cliente principal vinculado. Vincúlala por NIT antes de cerrarla como Ganada.');
         }
-        await client.query(`update public.clientes set nombre_empresa=$1, correo_electronico=$2, telefono=$3, estado='activo'
-          where id=$4`, [row.company_name || row.contact_name, row.email || null, row.phone || null, clientId]);
-        const contactUpdate = await client.query(`update public.contactos set nombre_completo=$1, correo_electronico=$2, telefono=$3
-          where cliente_id=$4 and es_contacto_principal=true`, [row.contact_name, row.email || null, row.phone || null, clientId]);
-        if (!contactUpdate.rowCount) await client.query(`insert into public.contactos
-          (cliente_id,nombre_completo,correo_electronico,telefono,es_contacto_principal) values ($1,$2,$3,$4,true)`,
-        [clientId, row.contact_name, row.email || null, row.phone || null]);
+        await client.query(`update public.clientes set estado='activo' where id=$1`, [clientId]);
+        await syncLeadContact(client, row, clientId);
         const areas = row.destination_areas?.length ? row.destination_areas : [row.destination_area].filter(Boolean);
         let projectId = null;
         if (areas.includes('Desarrollo')) {
@@ -443,16 +576,7 @@ export async function update(entity, id, body, user) {
         const updated = await client.query(sql, [...values, id]);
         const row = updated.rows[0];
         if (!row) { const e = new Error('Registro no encontrado.'); e.status = 404; throw e; }
-        if (row.converted_client_id) {
-          await client.query(`update public.clientes set nombre_empresa=$1, correo_electronico=$2, telefono=$3,
-            estado=case when $4='perdido' then 'inactivo' when $4='ganado' then 'activo' else estado end
-            where id=$5`, [row.company_name || row.contact_name, row.email || null, row.phone || null, row.status, row.converted_client_id]);
-          const contactUpdate = await client.query(`update public.contactos set nombre_completo=$1, correo_electronico=$2, telefono=$3
-            where cliente_id=$4 and es_contacto_principal=true`, [row.contact_name, row.email || null, row.phone || null, row.converted_client_id]);
-          if (!contactUpdate.rowCount) await client.query(`insert into public.contactos
-            (cliente_id,nombre_completo,correo_electronico,telefono,es_contacto_principal) values ($1,$2,$3,$4,true)`,
-          [row.converted_client_id, row.contact_name, row.email || null, row.phone || null]);
-        }
+        if (row.converted_client_id) await syncLeadContact(client, row, row.converted_client_id);
         return row;
       });
     }
@@ -518,6 +642,7 @@ export async function remove(entity, id, user) {
 /** Relaciones directas (FK hacia la entidad) para la vista de detalle. */
 export const RELATIONS = {
   clients: [
+    { key: 'leads', table: 'leads', fk: 'converted_client_id' },
     { key: 'contacts', table: 'contacts', fk: 'client_id' },
     { key: 'projects', table: 'projects', fk: 'client_id' },
     { key: 'quotes', table: 'quotes', fk: 'client_id' },

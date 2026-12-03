@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { Children, isValidElement, lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { X, Loader2, AlertTriangle, CircleHelp } from 'lucide-react';
+const DataTable = lazy(() => import('./DataTable'));
 
 /* ---------------- Modal ---------------- */
 export function Modal({ open, onClose, title, children, footer, wide }) {
@@ -202,22 +203,34 @@ export function StatCard({ icon: Icon, label, value, hint, tone = 'default' }) {
 
 /* ---------------- Tabla ---------------- */
 export function Table({ columns, children }) {
-  return (
-    <div className="overflow-x-auto bg-white rounded-xl border border-slate-200 shadow-sm">
-      <table className="w-full text-sm">
-        <thead>
-          <tr className="border-b border-slate-200 bg-slate-50/70">
-            {columns.map((c, i) => (
-              <th key={i} className={`table-head px-4 py-3 text-left ${c.align === 'right' ? 'text-right' : ''}`}>
-                {c.label}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-slate-100">{children}</tbody>
-      </table>
-    </div>
-  );
+  const cellText = (node) => {
+    if (node === null || node === undefined || typeof node === 'boolean') return '';
+    if (typeof node === 'string' || typeof node === 'number') return String(node);
+    if (Array.isArray(node)) return node.map(cellText).join(' ');
+    if (isValidElement(node)) return cellText(node.props.children);
+    return Children.toArray(node).map(cellText).join(' ');
+  };
+  const rows = Children.toArray(children).filter((row) => isValidElement(row)).map((row, index) => {
+    const cells = Children.toArray(row.props.children).filter((cell) => isValidElement(cell));
+    const data = { id: row.key ?? `summary-${index}` };
+    cells.forEach((cell, cellIndex) => { data[`cell_${cellIndex}`] = cellText(cell.props.children); });
+    data.__cells = cells.map((cell) => cell.props.children);
+    return data;
+  });
+  const gridColumns = columns.map((column, index) => ({
+    field: `cell_${index}`,
+    headerName: column.label,
+    minWidth: Math.max(110, Math.min(220, String(column.label || '').length * 9 + 42)),
+    flex: 1,
+    align: column.align === 'right' ? 'right' : 'left',
+    headerAlign: column.align === 'right' ? 'right' : 'left',
+    sortable: true,
+    filterable: true,
+    renderCell: (params) => <div className="min-w-0 max-w-full truncate">{params.row.__cells?.[index]}</div>,
+  }));
+  return <Suspense fallback={<div className="h-[360px] animate-pulse rounded-2xl border border-[#b4ff1e]/10 bg-[#10130f]" />}>
+    <DataTable rows={rows} columns={gridColumns} height="360px" pageSizeOptions={[5, 10, 25, 50]} />
+  </Suspense>;
 }
 
 export function EmptyState({ icon: Icon, title, description, action }) {

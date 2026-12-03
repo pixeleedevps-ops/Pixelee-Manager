@@ -16,5 +16,14 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     sourcemap: false,
+    chunkSizeWarningLimit: 550,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('/node_modules/@mui/x-')) return 'mui-data-grid';
+          if (id.includes('/node_modules/@mui/') || id.includes('/node_modules/@emotion/')) return 'mui-core';
+        },
+      },
+    },
   },
 })

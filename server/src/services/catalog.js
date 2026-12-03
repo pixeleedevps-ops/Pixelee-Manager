@@ -73,7 +73,7 @@ export const CATALOG = {
   clients: {
     table: 'clients', label: 'Clientes', icon: 'Building2', module: 'Clientes',
     deleteRoles: ['direccion', 'gerencia'],
-    view: 'clients.view', manage: null,
+    view: 'clients.view', manage: 'clients.manage',
     search: ['company_name', 'code', 'email', 'document_number', 'city'],
     filters: { status: 'status', client_type: 'client_type', city: 'city', service_area: 'service_area' },
     filterValues: { service_area: ['Sin asignar', 'Marketing', 'Desarrollo', 'Operaciones'] },
@@ -87,6 +87,7 @@ export const CATALOG = {
       address: S('Dirección'), city: S('Ciudad'), country: S('País'), industry: S('Sector'),
       status: E('Estado', CLIENT_STATUS), notes: S('Notas'),
     },
+    hint: 'La ficha principal conserva la identidad legal, el NIT y la ubicación de la empresa. Las oportunidades y contactos se administran por separado.',
   },
   contacts: {
     table: 'contacts', label: 'Contactos', icon: 'UserRound', module: 'Clientes',
@@ -354,7 +355,7 @@ export const CATALOG = {
     table: 'leads', label: 'Prospectos', icon: 'Target', module: 'Comercial',
     view: 'sales.view', manage: 'sales.manage', deletable: false,
     search: ['company_name', 'contact_name', 'email', 'phone', 'source'],
-    filters: { status: 'status', sales_phase: 'sales_phase', source: 'source', assigned_to: 'assigned_to' }, order: 'created_at desc',
+    filters: { status: 'status', sales_phase: 'sales_phase', source: 'source', assigned_to: 'assigned_to', converted_client_id: 'converted_client_id' }, order: 'created_at desc',
     fields: {
       company_name: S('Empresa'), contact_name: SR('Contacto'), email: S('Correo'), phone: S('Teléfono'),
       source: S('Origen'), interest: S('Necesidad o interés'),
@@ -368,7 +369,7 @@ export const CATALOG = {
       deposit_percentage: N('Porcentaje de anticipo'), deposit_received: N('Anticipo recibido'),
       deposit_confirmed_at: DT('Anticipo confirmado el'), deposit_receipt_url: S('Comprobante de anticipo'),
       closed_at: DT('Fecha de cierre'), loss_reason: S('Motivo de pérdida'), handed_off_at: DT('Entregado al área el'),
-      assigned_to: U('Responsable comercial'), notes: S('Notas'),
+      assigned_to: U('Responsable comercial'), converted_client_id: U('Cliente principal'), notes: S('Notas'),
     },
   },
   follow_ups: {
@@ -395,6 +396,7 @@ export const CATALOG = {
       scope: SR('Alcance vendido'), status: E('Estado', ['pendiente', 'en_proceso', 'en_revision', 'pausado', 'finalizado', 'cancelado']),
       assigned_to: U('Responsable de ejecución'), start_date: D('Inicio'), estimated_end_date: D('Fin estimado'), notes: S('Notas'),
     },
+    hint: 'Registra aquí servicios ya contratados. Para vender un servicio nuevo o crear otro proyecto de Desarrollo, inicia una oportunidad en Comercial; Desarrollo requiere un proyecto asociado.',
   },
   service_catalog: {
     table: 'service_catalog', label: 'Catálogo de servicios', icon: 'Layers', module: 'Configuración',

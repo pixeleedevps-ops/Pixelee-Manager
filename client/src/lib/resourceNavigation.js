@@ -23,7 +23,7 @@ export const RESOURCE_LOCATIONS = {
   withdrawals: { path: '/contabilidad', section: 'withdrawals' },
   campaigns: { path: '/marketing', section: 'campaigns' },
   campaign_metrics: { path: '/marketing', section: 'metrics' },
-  leads: { path: '/comercial', section: 'fase-1' },
+  leads: { path: '/comercial', section: 'opportunities' },
   domains: { path: '/operaciones', section: 'domains' },
   hosting_accounts: { path: '/operaciones', section: 'hosting' },
   websites: { path: '/operaciones', section: 'websites' },
