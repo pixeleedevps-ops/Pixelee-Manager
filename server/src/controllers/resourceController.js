@@ -27,7 +27,14 @@ export async function getSchema(req, res) {
 export async function getOptions(req, res) {
   const keys = String(req.query.keys || '').split(',').filter(Boolean);
   if (keys.some((key) => ['quote_id', 'accepted_quote_id'].includes(key)) && !canAccessCommercial(req.user.role)) return deny(res, 'commercial.view');
+  if (keys.includes('converted_client_id') && !hasPermission(req.perms, 'clients.view')) return deny(res, 'clients.view');
   return res.json({ options: await getAllOptions(keys, { leadId: req.query.lead_id }) });
+}
+
+export async function findClientsByNit(req, res) {
+  if (!canAccessCommercial(req.user.role)) return deny(res, 'commercial.view');
+  const items = await crud.findClientsByNit(req.query.nit || '');
+  return res.json({ items });
 }
 
 /** GET /api/resources/:entity/schema */
@@ -71,6 +78,7 @@ export async function detail(req, res) {
     if (!hasPermission(req.perms, 'services.view')) delete result.related.client_service_engagements;
     else result.related.client_service_engagements = scopedServices(result.related.client_service_engagements, req.user.role);
   }
+  if (result?.related?.leads && !hasPermission(req.perms, 'sales.view')) delete result.related.leads;
   return res.json(result);
 }
 

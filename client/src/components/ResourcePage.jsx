@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  Search, Plus, Pencil, Trash2, Eye, ChevronLeft, ChevronRight, ArrowRight,
+  Plus, Pencil, Trash2, Eye, ChevronLeft, ChevronRight, ArrowLeft, ArrowRight,
   X, Inbox, ExternalLink, FolderKanban, Building2,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
@@ -13,13 +13,46 @@ import {
 } from '../lib/format';
 import {
   Modal, Button, Field, Input, Select, Textarea, Badge, statusColor,
-  Table, EmptyState, Spinner, ConfirmDialog, Toast,
+  EmptyState, Spinner, ConfirmDialog, Toast,
 } from './ui';
+import DataTable from './DataTable';
 
 const COMMERCIAL_PHASES = [
   'prospecto_recibido', 'contacto_calificacion', 'alcance_definido',
   'propuesta_aprobada', 'contrato_firmado', 'anticipo_confirmado',
 ];
+const LEAD_PHASE_FIELDS = [
+  ['company_name', 'contact_name', 'email', 'phone', 'source', 'interest', 'assigned_to', 'notes'],
+  ['approximate_budget', 'estimated_timeline', 'decision_maker', 'meeting_date', 'meeting_summary', 'notes'],
+  ['notes'],
+  ['destination_areas', 'agreed_scope', 'accepted_quote_id', 'notes'],
+  ['contract_amount', 'contract_url', 'contract_sent_at', 'contract_signed_at', 'notes'],
+  ['status', 'deposit_percentage', 'deposit_received', 'deposit_confirmed_at', 'deposit_receipt_url', 'notes'],
+];
+const LEAD_SOURCE_OPTIONS = ['Referido', 'Formulario web', 'Instagram', 'Evento', 'Otro'];
+const IDENTIFICATION_DOCUMENT_TYPES = [
+  ['RC', 'Registro civil de nacimiento (RC)'],
+  ['TI', 'Tarjeta de identidad (TI)'],
+  ['CC', 'Cédula de ciudadanía (CC)'],
+  ['CRSI', 'Certificado de Registraduría sin identificación'],
+  ['CE', 'Cédula de extranjería (CE)'],
+  ['NIT', 'NIT'],
+  ['PA', 'Pasaporte (PA)'],
+  ['DIE', 'Documento de identificación extranjero'],
+  ['SDE', 'Sin identificación del exterior / uso DIAN'],
+  ['PPT', 'Permiso por Protección Temporal (PPT)'],
+  ['CPA', 'Código de patrimonio autónomo'],
+  ['Otro', 'Otro'],
+];
+const FILE_DOCUMENT_TYPES = [
+  'Contrato', 'Cotización o propuesta', 'Factura', 'Comprobante de pago',
+  'Acta', 'Brief o alcance', 'Informe', 'Diseño o entregable', 'Otro',
+];
+
+function editableLeadFieldsThrough(phase) {
+  const phaseIndex = Math.max(0, COMMERCIAL_PHASES.indexOf(phase || COMMERCIAL_PHASES[0]));
+  return [...new Set(LEAD_PHASE_FIELDS.slice(0, phaseIndex + 1).flat())];
+}
 
 /* ─── Formateo de celdas según el tipo real del campo ─────────────────────── */
 export function renderValue(field, value, fieldDef, options = {}, opts = {}) {
@@ -63,7 +96,7 @@ function visibleColumns(def, items) {
   }
   const skip = /notes|description|_url$/i;
   const entries = Object.entries(def.fields).filter(([k]) => !skip.test(k));
-  return (entries.length ? entries : Object.entries(def.fields)).slice(0, 6);
+  return entries.length ? entries : Object.entries(def.fields);
 }
 
 const RELATED_TABLE = {
@@ -81,40 +114,30 @@ export function RelatedTable({ name, rows, schema, options, filters = {} }) {
     .filter((k) => !['id', 'created_at', 'updated_at', 'notes', 'old_data', 'new_data'].includes(k))
     .filter((k) => !k.endsWith('_id') || !Object.keys(rows[0]).some((x) => x === k.slice(0, -3)))
     .slice(0, 5);
+  const gridColumns = keys.map((field) => ({
+    field,
+    headerName: def?.fields?.[field]?.label || label(field),
+    minWidth: 140,
+    flex: 1,
+    renderCell: (params) => name === 'projects' && field === 'project_name' && params.row.id
+      ? <Link to={`/proyectos/${params.row.id}`} className="font-medium text-[#b4ff1e] hover:underline">{params.value || 'Proyecto'}</Link>
+      : renderValue(field, params.value, def?.fields?.[field], options),
+  }));
   return (
-    <div className="mb-5">
+    <div className="mb-5 min-w-0">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <h4 className="text-xs font-bold uppercase tracking-wide text-slate-500">
           {def?.label || label(name)} <span className="text-slate-400">({rows.length})</span>
         </h4>
         {resourceUrl(table, { filters }) && <Link to={resourceUrl(table, { filters })} className="text-xs font-semibold text-[#5170ff] hover:underline">Abrir administración</Link>}
       </div>
-      <div className="overflow-x-auto border border-slate-200 rounded-lg">
-        <table className="w-full text-xs">
-          <thead className="bg-slate-50">
-            <tr>{keys.map((k) => <th key={k} className="px-3 py-2 text-left font-semibold text-slate-500">{def?.fields?.[k]?.label || label(k)}</th>)}</tr>
-          </thead>
-          <tbody className="divide-y divide-slate-100">
-            {rows.slice(0, 12).map((r, i) => (
-              <tr key={r.id || i} className="hover:bg-slate-50">
-                {keys.map((k) => (
-                  <td key={k} className="px-3 py-2 text-slate-600">
-                    {name === 'projects' && k === 'project_name' && r.id
-                      ? <Link to={`/proyectos/${r.id}`} className="font-medium text-[#5170ff] hover:underline">{r[k] || 'Proyecto'}</Link>
-                      : renderValue(k, r[k], def?.fields?.[k], options)}
-                  </td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      <DataTable rows={rows.slice(0, 100)} columns={gridColumns} height="340px" pageSizeOptions={[5, 10, 25, 50, 100]} />
     </div>
   );
 }
 
 /* ─── Control de formulario generado desde el tipo real ───────────────────── */
-function FormField({ name, def, value, onChange, options }) {
+function FormField({ name, def, value, onChange, options, entity }) {
   const type = def.type.replace('!', '');
   const common = { value: value ?? '', onChange: (e) => onChange(name, e.target.value) };
   const opts = options[name] || [];
@@ -142,6 +165,9 @@ function FormField({ name, def, value, onChange, options }) {
     contact_name: 'Nombre de la persona con quien se habló o a quien se contactará.',
     source: 'Dónde se conoció el prospecto. Ejemplo: referido, formulario web, Instagram o evento.',
     interest: 'Producto o servicio que busca el prospecto y necesidad que manifestó.',
+    client_nit: 'NIT de la empresa. Se usa para encontrar la ficha principal y evitar crear un cliente duplicado.',
+    client_city: 'Ciudad de la empresa. Si la ficha ya existe, este dato solo completa el campo cuando está vacío.',
+    client_address: 'Dirección principal de la empresa. Si la ficha ya existe, este dato solo completa el campo cuando está vacío.',
     estimated_value: 'Valor aproximado de la oportunidad comercial, antes de cerrar la venta.',
     approximate_budget: 'Presupuesto aproximado que el cliente tiene disponible para resolver esta necesidad. Ejemplo: 2500000 para $2.500.000 COP. Confirma la moneda en las notas si no es COP.',
     estimated_timeline: 'Cuándo necesita iniciar o recibir el servicio. Ejemplo: “Iniciar en febrero” o “entrega en 6 semanas”.',
@@ -203,6 +229,54 @@ function FormField({ name, def, value, onChange, options }) {
               : /description|notes|comments|reason|objective|interest|result/i.test(name)
                 ? `Resume la información de “${def.label}” con contexto suficiente para que otra persona del equipo pueda entenderla. Ejemplo: qué pasó, qué se necesita y cuál es el siguiente paso.`
                 : `Escribe ${String(def.label).toLowerCase()} de forma clara y específica. Ejemplo: usa un nombre o dato que el equipo pueda reconocer y buscar después.`);
+
+  if (name === 'document_type' && entity === 'clients') {
+    const knownType = IDENTIFICATION_DOCUMENT_TYPES.some(([code]) => code === value);
+    return <Field label={def.label} required={def.required} help="Selecciona el tipo de identificación que corresponde al cliente. Para empresas, selecciona NIT.">
+      <Select {...common}>
+        <option value="">— Seleccionar tipo de identificación —</option>
+        {!knownType && value && <option value={value}>{value} (valor existente)</option>}
+        {IDENTIFICATION_DOCUMENT_TYPES.map(([code, title]) => <option key={code} value={code}>{title}</option>)}
+      </Select>
+    </Field>;
+  }
+  if (name === 'document_type' && entity === 'documents') {
+    const knownType = FILE_DOCUMENT_TYPES.includes(value);
+    return <Field label={def.label} required={def.required} help="Clasifica el archivo para facilitar su búsqueda en la ficha del cliente o proyecto.">
+      <Select {...common}>
+        <option value="">— Seleccionar categoría —</option>
+        {!knownType && value && <option value={value}>{value} (valor existente)</option>}
+        {FILE_DOCUMENT_TYPES.map((documentType) => <option key={documentType} value={documentType}>{documentType}</option>)}
+      </Select>
+    </Field>;
+  }
+
+  if (name === 'source') {
+    const knownSource = LEAD_SOURCE_OPTIONS.slice(0, -1).includes(value);
+    const selected = value === '' || value == null ? '' : knownSource ? value : 'Otro';
+    return <Field label={def.label} required={def.required} help={help}>
+      <Select value={selected} onChange={(e) => onChange(name, e.target.value)}>
+        <option value="">— Seleccionar —</option>
+        {LEAD_SOURCE_OPTIONS.map((option) => <option key={option} value={option}>{option}</option>)}
+      </Select>
+      {selected === 'Otro' && <Input className="mt-2" value={knownSource ? '' : value === 'Otro' ? '' : value || ''}
+        placeholder="Especifica el origen" onChange={(e) => onChange(name, e.target.value || 'Otro')} />}
+    </Field>;
+  }
+  if (name === 'interest') {
+    const serviceNames = (options.interest || []).map((option) => option.label);
+    const otherValue = '__otro_interes__';
+    const selectedInterest = !value ? '' : serviceNames.includes(value) ? value : otherValue;
+    return <Field label={def.label} required={def.required} help={help}>
+      <Select value={selectedInterest} onChange={(e) => onChange(name, e.target.value)}>
+        <option value="">— Seleccionar servicio —</option>
+        {serviceNames.map((service) => <option key={service} value={service}>{service}</option>)}
+        <option value={otherValue}>Otro</option>
+      </Select>
+      {selectedInterest === otherValue && <Input className="mt-2" value={value === otherValue ? '' : value || ''}
+        placeholder="Describe la necesidad" onChange={(e) => onChange(name, e.target.value || otherValue)} />}
+    </Field>;
+  }
 
   if (type.startsWith('a:')) {
     const values = def.values || type.slice(2).split(',');
@@ -278,7 +352,7 @@ export default function ResourcePage({
   const [items, setItems] = useState([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
-  const pageSize = 25;
+  const [pageSize, setPageSize] = useState(25);
   const [searchInput, setSearchInput] = useState('');
   const [q, setQ] = useState('');
   const [filters, setFilters] = useState(defaultFilters);
@@ -287,10 +361,29 @@ export default function ResourcePage({
   const [toast, setToast] = useState('');
   const [form, setForm] = useState(null);
   const [formValues, setFormValues] = useState({});
+  const [nitMatches, setNitMatches] = useState([]);
+  const [nitSearching, setNitSearching] = useState(false);
+  const [selectedExistingClient, setSelectedExistingClient] = useState(false);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState('');
   const [detail, setDetail] = useState(null);
   const [confirm, setConfirm] = useState(null);
+
+  useEffect(() => {
+    if (entity !== 'leads' || form?.mode !== 'create') { setNitMatches([]); return undefined; }
+    const nit = String(formValues.client_nit || '').replace(/\D/g, '');
+    if (nit.length < 5) { setNitMatches([]); setNitSearching(false); return undefined; }
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      setNitSearching(true);
+      try {
+        const result = await get('/commercial/client-search', { nit });
+        if (!cancelled) setNitMatches(result.items || []);
+      } catch { if (!cancelled) setNitMatches([]); }
+      finally { if (!cancelled) setNitSearching(false); }
+    }, 300);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [entity, form?.mode, formValues.client_nit]);
 
   // Debounce de búsqueda
   useEffect(() => {
@@ -319,7 +412,10 @@ export default function ResourcePage({
     return () => controller.abort();
   }, [load]);
 
-  const optionKeys = Object.entries(def?.fields || {}).filter(([, field]) => field.type.replace('!', '') === 'u').map(([key]) => key);
+  const optionKeys = [
+    ...Object.entries(def?.fields || {}).filter(([, field]) => field.type.replace('!', '') === 'u').map(([key]) => key),
+    ...(entity === 'leads' ? ['interest'] : []),
+  ];
   const openCreate = async () => {
     if (!def) return;
     await reloadOptions(optionKeys);
@@ -327,8 +423,15 @@ export default function ResourcePage({
     for (const [k, f] of Object.entries(def.fields)) {
       initial[k] = f.type.replace('!', '') === 'b' ? false : '';
     }
+    if (entity === 'leads') {
+      initial.client_nit = '';
+      initial.client_city = '';
+      initial.client_address = '';
+    }
     for (const [k, v] of Object.entries(defaultFilters)) if (k in initial) initial[k] = v;
     setFormValues(initial);
+    setNitMatches([]);
+    setSelectedExistingClient(false);
     setFormError('');
     setForm({ mode: 'create' });
   };
@@ -368,7 +471,7 @@ export default function ResourcePage({
         .map(([k]) => [k, { type: k.includes('date') || k.includes('_at') ? 'dt' : 's', label: label(k) }]);
   const pages = Math.max(1, Math.ceil(total / pageSize));
 
-  const openEdit = async (item) => {
+  const openEdit = async (item, { fromDetail = false } = {}) => {
     await reloadOptions(optionKeys, true, entity === 'leads' ? { lead_id: item.id } : {});
     const vals = {};
     for (const [k, f] of Object.entries(def.fields)) {
@@ -382,24 +485,45 @@ export default function ResourcePage({
     }
     setFormValues(vals);
     setFormError('');
-    setForm({ mode: 'edit', item });
+    setForm({ mode: 'edit', item, fromDetail,
+      ...(fromDetail && entity === 'leads' ? { allowedFields: editableLeadFieldsThrough(item.sales_phase) } : {}) });
   };
 
   const save = async (e) => {
     e.preventDefault();
+    if (entity === 'leads' && form?.mode === 'create' && !String(formValues.client_nit || '').replace(/\D/g, '')) {
+      setFormError('Ingresa el NIT de la empresa. Lo usaremos para encontrar o crear su ficha principal.');
+      return;
+    }
     setSaving(true);
     setFormError('');
     try {
+      const editingForm = form;
       const payload = Object.fromEntries(Object.entries(formValues).filter(([key]) =>
-        (!visibleFields?.length || visibleFields.includes(key)) && !(entity === 'projects' && key === 'total_amount') &&
+        (editingForm?.allowedFields ? editingForm.allowedFields.includes(key) : (!visibleFields?.length || visibleFields.includes(key))) && !(entity === 'projects' && key === 'total_amount') &&
         !(entity === 'leads' && form?.item?.status === 'ganado' && key === 'status')
       ));
-      if (form.mode === 'edit') await put(`/resources/${entity}/${form.item.id}`, payload);
-      else await post(`/resources/${entity}`, payload);
+      if (entity === 'leads' && editingForm.mode === 'create') {
+        payload.clientProfile = {
+          document_type: 'NIT', document_number: formValues.client_nit,
+          city: formValues.client_city || '', address: formValues.client_address || '',
+        };
+      }
+      if (entity === 'leads' && payload.interest === '__otro_interes__') payload.interest = null;
+      let response;
+      if (editingForm.mode === 'edit') response = await put(`/resources/${entity}/${editingForm.item.id}`, payload);
+      else response = await post(`/resources/${entity}`, payload);
       setForm(null);
-      setToast(form.mode === 'edit' ? 'Registro actualizado.' : 'Registro creado.');
+      const clientLink = entity === 'leads' && editingForm.mode === 'create' ? response?.item?.client_link : null;
+      setToast(clientLink
+        ? clientLink.action === 'linked' ? `Oportunidad vinculada a ${clientLink.name}.` : `Cliente principal ${clientLink.name} y oportunidad creados.`
+        : editingForm.mode === 'edit' ? 'Registro actualizado.' : 'Registro creado.');
       await reloadOptions(optionKeys, true);
+      setSelectedExistingClient(false);
       await load();
+      if (editingForm.fromDetail) {
+        try { setDetail(await get(`/resources/${entity}/${editingForm.item.id}/detail`)); } catch { /* mantener el detalle abierto con los datos mostrados */ }
+      }
       onChanged?.();
     } catch (err) {
       setFormError(err.message + (err.details?.length ? ` — ${err.details.join(' · ')}` : ''));
@@ -422,13 +546,14 @@ export default function ResourcePage({
     }
   };
 
-  const advanceLead = async (row) => {
+  const moveLeadPhase = async (row, direction) => {
     const phaseIndex = COMMERCIAL_PHASES.indexOf(row.sales_phase || 'prospecto_recibido');
-    const nextPhase = COMMERCIAL_PHASES[phaseIndex + 1];
-    if (entity !== 'leads' || !nextPhase) return;
+    const targetIndex = phaseIndex + direction;
+    const targetPhase = COMMERCIAL_PHASES[targetIndex];
+    if (entity !== 'leads' || !targetPhase) return;
     try {
-      await put(`/resources/leads/${row.id}`, { sales_phase: nextPhase });
-      setToast(`Oportunidad avanzada a Fase ${phaseIndex + 2}.`);
+      await put(`/resources/leads/${row.id}`, { sales_phase: targetPhase });
+      setToast(`Oportunidad movida a Fase ${targetIndex + 1}.`);
       await load();
       onChanged?.();
     } catch (e) {
@@ -468,11 +593,6 @@ export default function ResourcePage({
 
       {/* Barra de búsqueda y filtros */}
       {!hideFilters && <div className="resource-filters flex flex-wrap gap-2 items-center">
-        <div className="relative min-w-[220px] flex-1">
-          <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-          <Input className="pl-9" placeholder={`Buscar en ${def.label.toLowerCase()}…`}
-            value={searchInput} onChange={(e) => setSearchInput(e.target.value)} />
-        </div>
         {filterFields.map((f) => (
           <div key={f.key} className="min-w-[150px]">
             {f.values ? (
@@ -497,13 +617,13 @@ export default function ResourcePage({
 
       {error && <div className="bg-red-50 border border-red-200 text-red-700 text-sm rounded-lg px-4 py-3">{error}</div>}
 
-      {loading ? <Spinner /> : items.length === 0 ? (
+      {display === 'cards' ? loading ? <Spinner /> : items.length === 0 ? (
         <EmptyState icon={Inbox} title="Sin registros"
           description={q || Object.values(filters).some(Boolean)
             ? 'No hay resultados con esos filtros. Prueba a limpiar la búsqueda.'
             : `Todavía no hay ${def.label.toLowerCase()} en la base de datos. Crea el primero con el botón «Nuevo».`}
           action={canCreate ? <Button onClick={openCreate}><Plus size={16} /> Crear registro</Button> : null} />
-      ) : display === 'cards' ? (
+      ) : (
         <>
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
             {items.map((row) => {
@@ -550,32 +670,54 @@ export default function ResourcePage({
             </div>
           </div>
         </>
-      ) : (
-        <>
-          <Table columns={[...columns.map(([, f]) => ({ label: f.label })), ...((hasRowIdentity || canEdit || canDelete) ? [{ label: 'Acciones', align: 'right' }] : [])]}>
-            {items.map((row, index) => (
-              <tr key={row.id ?? row.filename ?? `${entity}-${index}`} className="resource-row hover:bg-slate-50/70">
-                {columns.map(([k, f]) => <td key={k} className="px-4 py-3 text-slate-600">{renderValue(k, row[k], f, options)}</td>)}
-                {(hasRowIdentity || canEdit || canDelete) && <td className="px-4 py-3 text-right whitespace-nowrap">
-                  {row.id != null && <button onClick={() => openDetail(row.id)} className="p-1.5 text-slate-400 hover:text-[#5170ff]" title="Ver detalle"><Eye size={15} /></button>}
-                  {canEdit && <button onClick={() => openEdit(row)} className="p-1.5 text-slate-400 hover:text-slate-800" title="Editar"><Pencil size={15} /></button>}
-                  {entity === 'leads' && canManage && COMMERCIAL_PHASES.indexOf(row.sales_phase || 'prospecto_recibido') >= 0 && COMMERCIAL_PHASES.indexOf(row.sales_phase || 'prospecto_recibido') < COMMERCIAL_PHASES.length - 1 && <button onClick={() => advanceLead(row)} className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-[#5170ff] hover:bg-[#eef1ff]" title={`Avanzar a Fase ${COMMERCIAL_PHASES.indexOf(row.sales_phase || 'prospecto_recibido') + 2}`}><ArrowRight size={14} /> Fase {COMMERCIAL_PHASES.indexOf(row.sales_phase || 'prospecto_recibido') + 2}</button>}
-                  {entity === 'leads' && canManage && row.sales_phase === 'alcance_definido' && <button onClick={() => openDetail(row.id)} className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-[#5170ff] hover:bg-[#eef1ff]">Preparar cotización</button>}
-                  {canDelete && <button onClick={() => setConfirm({ id: row.id, name: row[columns[0][0]] })} className="p-1.5 text-slate-400 hover:text-red-600" title="Eliminar"><Trash2 size={15} /></button>}
-                </td>}
-              </tr>
-            ))}
-          </Table>
-
-          <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-slate-500">
-            <span>{total} registro(s) · página {page} de {pages}</span>
-            <div className="flex items-center gap-2">
-              <Button variant="secondary" disabled={page <= 1} onClick={() => setPage(page - 1)}><ChevronLeft size={15} /> Anterior</Button>
-              <Button variant="secondary" disabled={page >= pages} onClick={() => setPage(page + 1)}>Siguiente <ChevronRight size={15} /></Button>
-            </div>
-          </div>
-        </>
-      )}
+      ) : <DataTable
+        rows={items}
+        loading={loading}
+        rowCount={total}
+        paginationMode="server"
+        paginationModel={{ page: Math.max(0, page - 1), pageSize }}
+        onPaginationModelChange={(model) => { setPage(model.page + 1); if (model.pageSize !== pageSize) { setPageSize(model.pageSize); setPage(1); } }}
+        pageSizeOptions={[25, 50, 100, 200]}
+        initialState={{
+          columns: { columnVisibilityModel: Object.fromEntries(columns.slice(6).map(([field]) => [field, false])) },
+        }}
+        quickFilterValue={q}
+        onQuickFilterChange={(value) => setSearchInput(value)}
+        emptyMessage={q || Object.values(filters).some(Boolean) ? 'No hay resultados con esos filtros.' : `Todavía no hay ${def.label.toLowerCase()}.`}
+        height={compact ? 'min(430px, 55vh)' : 'clamp(450px, 68vh, 760px)'}
+        columns={[
+          ...columns.map(([field, fieldDef]) => ({
+            field,
+            headerName: fieldDef.label,
+            flex: 1,
+            minWidth: fieldDef.type.replace('!', '') === 'u' ? 180 : 140,
+            sortable: true,
+            filterable: true,
+            ...(fieldDef.type.replace('!', '').startsWith('e:') ? {
+              type: 'singleSelect',
+              valueOptions: fieldDef.values || fieldDef.type.replace('!', '').slice(2).split(','),
+            } : fieldDef.type.replace('!', '') === 'b' ? { type: 'boolean' }
+              : ['n', 'i'].includes(fieldDef.type.replace('!', '')) ? { type: 'number', valueGetter: (value) => value === '' || value == null ? null : Number(value) }
+                : {}),
+            valueGetter: fieldDef.type.replace('!', '') === 'u'
+              ? (_value, row) => (options[field]?.find((option) => option.id === row[field])?.label || row[field] || '')
+              : undefined,
+            renderCell: (params) => renderValue(field, params.row[field], fieldDef, options),
+          })),
+          ...((hasRowIdentity || canEdit || canDelete) ? [{
+            field: '__actions', headerName: 'Acciones', sortable: false, filterable: false,
+            minWidth: entity === 'leads' ? 300 : 120, flex: entity === 'leads' ? 1.5 : 0.45,
+            renderCell: ({ row }) => <div className="flex min-w-0 items-center gap-1 overflow-x-auto py-1">
+              {row.id != null && <button onClick={() => openDetail(row.id)} className="rounded-md p-1.5 text-slate-400 hover:bg-white/5 hover:text-[#b4ff1e]" title="Ver detalle" aria-label="Ver detalle"><Eye size={15} /></button>}
+              {canEdit && <button onClick={() => openEdit(row)} className="rounded-md p-1.5 text-slate-400 hover:bg-white/5 hover:text-white" title="Editar" aria-label="Editar"><Pencil size={15} /></button>}
+              {entity === 'leads' && canManage && COMMERCIAL_PHASES.indexOf(row.sales_phase || 'prospecto_recibido') > 0 && <button onClick={() => moveLeadPhase(row, -1)} className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-[#b4ff1e] hover:bg-white/5" title="Devolver una fase"><ArrowLeft size={14} /> F{COMMERCIAL_PHASES.indexOf(row.sales_phase || 'prospecto_recibido')}</button>}
+              {entity === 'leads' && canManage && COMMERCIAL_PHASES.indexOf(row.sales_phase || 'prospecto_recibido') >= 0 && COMMERCIAL_PHASES.indexOf(row.sales_phase || 'prospecto_recibido') < COMMERCIAL_PHASES.length - 1 && <button onClick={() => moveLeadPhase(row, 1)} className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-[#b4ff1e] hover:bg-white/5" title="Avanzar una fase"><ArrowRight size={14} /> F{COMMERCIAL_PHASES.indexOf(row.sales_phase || 'prospecto_recibido') + 2}</button>}
+              {entity === 'leads' && canManage && row.sales_phase === 'alcance_definido' && <button onClick={() => openDetail(row.id)} className="shrink-0 rounded-md px-2 py-1 text-xs font-medium text-cyan-300 hover:bg-white/5">Cotizar</button>}
+              {canDelete && <button onClick={() => setConfirm({ id: row.id, name: row[columns[0][0]] })} className="rounded-md p-1.5 text-slate-400 hover:bg-red-500/10 hover:text-red-400" title="Eliminar" aria-label="Eliminar"><Trash2 size={15} /></button>}
+            </div>,
+          }] : []),
+        ]}
+      />}
 
       {/* Formulario crear/editar */}
       <Modal open={!!form} onClose={() => setForm(null)} wide
@@ -585,15 +727,42 @@ export default function ResourcePage({
           <Button onClick={save} loading={saving}>Guardar</Button>
         </>}>
         <form onSubmit={save} className="grid grid-cols-1 sm:grid-cols-2 gap-x-4">
-          {Object.entries(def.fields).map(([name, f]) => {
-            if (visibleFields?.length && !visibleFields.includes(name)) return null;
+          {entity === 'leads' && form?.mode === 'create' && <section className="sm:col-span-2 my-2 rounded-xl border border-[#b4ff1e]/20 bg-[#b4ff1e]/5 p-4">
+            <h3 className="text-sm font-semibold text-slate-100">Cliente principal</h3>
+            <p className="mt-1 mb-3 text-xs text-slate-400">Ingresa el NIT para buscar empresas existentes. Al seleccionar una, su información se copiará a la oportunidad y quedará vinculada a su ficha principal.</p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4">
+              <div className="relative sm:col-span-2">
+                <FormField name="client_nit" def={{ type: 's!', label: 'NIT de la empresa' }} value={formValues.client_nit}
+                  onChange={(k, v) => { setSelectedExistingClient(false); setFormValues((prev) => ({ ...prev, [k]: v })); }} options={options} />
+                {nitSearching && <p className="mt-1 text-xs text-slate-400">Buscando clientes…</p>}
+                {nitMatches.length > 0 && !selectedExistingClient && <div className="mt-1 max-h-48 overflow-auto rounded-lg border border-slate-600 bg-[#171a15] shadow-xl" role="listbox" aria-label="Clientes con NIT similar">
+                  {nitMatches.map((client) => <button type="button" key={client.id} onClick={() => {
+                    setSelectedExistingClient(true); setNitMatches([]);
+                    setFormValues((prev) => ({ ...prev, client_nit: client.document_number || prev.client_nit,
+                      company_name: client.company_name || prev.company_name, client_city: client.city || '', client_address: client.address || '',
+                      contact_name: client.contact_name || prev.contact_name, email: client.email || prev.email,
+                      phone: client.phone || prev.phone, converted_client_id: client.id }));
+                  }} className="block w-full border-b border-white/5 px-3 py-2 text-left last:border-0 hover:bg-white/5">
+                    <span className="block text-sm font-medium text-white">{client.company_name}</span><span className="text-xs text-slate-400">NIT {client.document_number}{client.city ? ` · ${client.city}` : ''}</span>
+                  </button>)}
+                </div>}
+                {selectedExistingClient && <p className="mt-1 text-xs text-[#b4ff1e]">Cliente existente seleccionado y vinculado.</p>}
+              </div>
+              <FormField name="client_city" def={{ type: 's', label: 'Ciudad' }} value={formValues.client_city}
+                onChange={(k, v) => setFormValues((prev) => ({ ...prev, [k]: v }))} options={options} />
+              <div className="sm:col-span-2"><FormField name="client_address" def={{ type: 's', label: 'Dirección' }} value={formValues.client_address}
+                onChange={(k, v) => setFormValues((prev) => ({ ...prev, [k]: v }))} options={options} /></div>
+            </div>
+          </section>}
+          {Object.entries(def.fields).filter(([name]) => !form?.allowedFields || form.allowedFields.includes(name)).map(([name, f]) => {
+            if (!form?.allowedFields && visibleFields?.length && !visibleFields.includes(name)) return null;
             if (entity === 'projects' && name === 'total_amount') return null;
             if (entity === 'leads' && form?.item?.status === 'ganado' && name === 'status') return null;
             if (entity === 'client_service_engagements' && name === 'project_id' && formValues.department === 'Marketing') return null;
             const fieldDef = entity === 'client_service_engagements' && name === 'project_id' && formValues.department === 'Desarrollo'
               ? { ...f, required: true }
               : f;
-            return <FormField key={name} name={name} def={fieldDef} value={formValues[name]}
+            return <FormField key={name} name={name} def={fieldDef} value={formValues[name]} entity={entity}
               onChange={(k, v) => setFormValues((prev) => ({ ...prev, [k]: v, ...(entity === 'client_service_engagements' && k === 'department' && v === 'Marketing' ? { project_id: '' } : {}) }))} options={options} />;
           })}
           {formError && <div className="sm:col-span-2 bg-red-50 border border-red-200 text-red-700 text-sm rounded-lg px-3 py-2">{formError}</div>}
@@ -601,14 +770,26 @@ export default function ResourcePage({
       </Modal>
 
       {/* Vista de detalle con relaciones */}
-      <Modal open={!!detail} onClose={() => setDetail(null)} wide title={`Detalle · ${def.label}`}>
+      <Modal open={!!detail} onClose={() => setDetail(null)} wide title={`Detalle · ${def.label}`}
+        footer={entity === 'leads' && detail && canEdit
+          ? <Button variant="secondary" onClick={() => openEdit(detail.item, { fromDetail: true })}><Pencil size={15} /> Editar prospecto</Button>
+          : entity === 'clients' && detail ? <div className="flex flex-wrap gap-2">
+            {can('sales.manage') && (() => {
+              const primaryContact = detail.related?.contacts?.find((contact) => contact.is_primary) || detail.related?.contacts?.[0];
+              const params = new URLSearchParams({ section: 'fase-1', create: 'leads' });
+              const defaults = { company_name: detail.item.company_name, client_nit: detail.item.document_number, client_city: detail.item.city, client_address: detail.item.address, contact_name: primaryContact?.full_name, email: primaryContact?.email, phone: primaryContact?.phone };
+              Object.entries(defaults).forEach(([key, value]) => { if (value) params.set(`filter_${key}`, value); });
+              return <Link to={`/comercial?${params.toString()}`} className="inline-flex items-center gap-2 rounded-lg border border-slate-700 bg-[#171a15] px-4 py-2 text-sm font-medium text-slate-200 hover:border-[#b4ff1e]/40 hover:text-[#b4ff1e]"><Plus size={15} /> Nueva oportunidad</Link>;
+            })()}
+            {can('services.manage') && <Link to={resourceUrl('client_service_engagements', { create: true, filters: { client_id: detail.item.id } })} className="inline-flex items-center gap-2 rounded-lg bg-[#b4ff1e] px-4 py-2 text-sm font-semibold text-[#101208] hover:bg-[#c9ff52]"><Plus size={15} /> Añadir servicio contratado</Link>}
+          </div> : undefined}>
         {detail && (
           <>
             {entity === 'leads' && detail.item.sales_phase === 'alcance_definido' && (
               <section className="mb-6 rounded-xl border border-indigo-100 bg-indigo-50/40 p-4">
                 <h3 className="mb-1 text-sm font-bold text-slate-800">Cotización de esta oportunidad</h3>
                 <p className="mb-3 text-xs text-slate-600">Créala aquí, agrega sus conceptos y actualiza la misma cotización si el cliente pide cambios. Márcala como enviada y luego como aceptada cuando el cliente la apruebe.</p>
-                <ResourcePage entity="quotes" compact hideFilters defaultFilters={{ lead_id: detail.item.id }} />
+                <ResourcePage entity="quotes" compact hideFilters defaultFilters={{ lead_id: detail.item.id, client_id: detail.item.converted_client_id }} />
               </section>
             )}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1 mb-6">
@@ -629,10 +810,11 @@ export default function ResourcePage({
               <h3 className="text-sm font-bold text-slate-700 mb-3">Información relacionada</h3>
               {Object.entries(detail.related).filter(([, rows]) => rows?.length).length === 0
                 ? <p className="text-sm text-slate-400">No hay registros relacionados todavía.</p>
-                : Object.entries(detail.related).map(([key, rows]) => (
-                      <RelatedTable key={key} name={key} rows={rows} schema={schema} options={options}
-                        filters={def.entity === 'clients' ? { client_id: detail.item.id } : def.entity === 'projects' ? { project_id: detail.item.id } : {}} />
-                ))}
+                : Object.entries(detail.related).map(([key, rows]) => {
+                  const table = RELATED_TABLE[key] || key;
+                  const contextualFilters = def.entity === 'clients' ? (table === 'leads' ? { converted_client_id: detail.item.id } : { client_id: detail.item.id }) : def.entity === 'projects' ? { project_id: detail.item.id } : {};
+                  return <RelatedTable key={key} name={key} rows={rows} schema={schema} options={options} filters={contextualFilters} />;
+                })}
             </> : null}
             {Object.keys(detail.related).length > 0 && (
               <div className="mt-5 border-t border-slate-100 pt-4">
@@ -640,7 +822,7 @@ export default function ResourcePage({
                 <div className="flex flex-wrap gap-2">
                   {Object.keys(detail.related).map((key) => {
                     const table = RELATED_TABLE[key] || key;
-                    const contextualFilters = def.entity === 'clients' ? { client_id: detail.item.id } : def.entity === 'projects' ? { project_id: detail.item.id } : {};
+                    const contextualFilters = def.entity === 'clients' ? (table === 'leads' ? { converted_client_id: detail.item.id } : { client_id: detail.item.id }) : def.entity === 'projects' ? { project_id: detail.item.id } : {};
                     const destination = resourceUrl(table, { filters: contextualFilters });
                     const relatedDef = schema?.entities.find((item) => item.entity === table || item.table === table);
                     return destination ? <Link key={key} to={destination} className="rounded-full border border-slate-200 px-3 py-1.5 text-xs font-medium text-[#5170ff] hover:border-[#5170ff]/40 hover:bg-[#5170ff]/5">{relatedDef?.label || label(key)}</Link> : null;

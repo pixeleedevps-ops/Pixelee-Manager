@@ -16,6 +16,8 @@ export default function Commercial() {
       id, label, group: 'Fases comerciales', entity: 'leads', display: 'table',
       defaultFilters: { sales_phase: phase }, visibleFields, allowCreate: !!allowCreate,
     })),
+    { id: 'opportunities', label: 'Todas las oportunidades', group: 'Oportunidades', entity: 'leads', display: 'table',
+      visibleFields: ['company_name', 'contact_name', 'email', 'phone', 'interest', 'sales_phase', 'status', 'converted_client_id', 'assigned_to', 'notes'], allowCreate: false },
     { id: 'quotes', label: 'Documentos creados', group: 'Documentos comerciales', entity: 'quotes', allowCreate: false, allowEdit: false, allowDelete: false },
     { id: 'quote_items', label: 'Ítems de cotización', group: 'Documentos comerciales', entity: 'quote_items', allowCreate: false, allowEdit: false, allowDelete: false },
   ];

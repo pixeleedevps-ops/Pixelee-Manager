@@ -13,6 +13,7 @@ export const OPTION_SOURCES = {
   reported_by: { table: 'profiles', label: 'full_name', module: 'Configuración' },
   user_id: { table: 'profiles', label: 'full_name', module: 'Configuración' },
   service_id: { table: 'service_catalog', label: 'name', module: 'Configuración' },
+  interest: { table: 'service_catalog', label: 'name', module: 'Comercial' },
   lead_id: { table: 'leads', label: 'contact_name', module: 'Marketing' },
   accepted_quote_id: { table: 'quotes', label: 'quote_number', module: 'Comercial' },
   quote_id: { table: 'quotes', label: 'quote_number', module: 'Contabilidad' },
@@ -37,6 +38,16 @@ export async function getAllOptions(requestedKeys = [], { leadId } = {}) {
     : Object.entries(OPTION_SOURCES);
   const jobs = sources.map(async ([key, src]) => {
     try {
+      if (key === 'interest') {
+        const table = TABLE_NAMES[src.table] || src.table;
+        const nameColumn = COLUMN_NAMES[src.table]?.[src.label] || src.label;
+        const activeColumn = COLUMN_NAMES[src.table]?.is_active || 'is_active';
+        const rows = await query(
+          `select distinct ${nameColumn}::text as label from public.${table} where ${activeColumn}=true and ${nameColumn} is not null order by ${nameColumn} asc limit 500`
+        );
+        out[key] = rows.map((row, index) => ({ id: String(index), label: row.label }));
+        return;
+      }
       if (key === 'accepted_quote_id') {
         if (!leadId) { out[key] = []; return; }
         const quoteTable = TABLE_NAMES.quotes || 'quotes';
