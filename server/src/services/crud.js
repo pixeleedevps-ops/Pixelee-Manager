@@ -7,7 +7,11 @@ const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const isCommercialRole = (role) => ['direccion', 'gerencia', 'comercial'].includes(role);
 const SALES_PHASES = ['prospecto_recibido', 'contacto_calificacion', 'alcance_definido', 'propuesta_aprobada', 'contrato_firmado', 'anticipo_confirmado', 'ganado', 'perdido'];
 const SALES_STATUS_BY_PHASE = { prospecto_recibido: 'nuevo', contacto_calificacion: 'contactado', alcance_definido: 'calificado', propuesta_aprobada: 'propuesta', contrato_firmado: 'propuesta', anticipo_confirmado: 'propuesta' };
-const normalizeNit = (value) => String(value ?? '').replace(/\D/g, '');
+const normalizeDocument = (type, value) => {
+  const raw = String(value ?? '').trim().toUpperCase();
+  return raw.replace(/[^\p{L}\p{N}]/gu, '');
+};
+const CLIENT_DOCUMENT_TYPES = new Set(['NIT', 'CC', 'CE', 'PA', 'TI', 'RC', 'PPT', 'CRSI', 'DIE', 'SDE', 'CPA', 'OTRO']);
 const LEAD_EDIT_FIELDS_BY_PHASE = [
   ['company_name', 'contact_name', 'email', 'phone', 'source', 'interest', 'assigned_to', 'notes'],
   ['approximate_budget', 'estimated_timeline', 'decision_maker', 'meeting_date', 'meeting_summary', 'notes'],
@@ -237,19 +241,20 @@ export async function get(entity, id) {
   } catch (e) { throw mapDbError(e); }
 }
 
-export async function findClientsByNit(value) {
-  const nit = normalizeNit(value);
-  if (nit.length < 5) return [];
-  return query(`select c.id, c.nombre_empresa as company_name, c.tipo_documento as document_type,
+export async function findClientsByIdentification(type, value) {
+  const documentType = String(type ?? '').trim().toUpperCase();
+  const documentNumber = normalizeDocument(documentType, value);
+  if (!documentType || documentNumber.length < 4) return [];
+  return query(`select c.id, c.nombre_empresa as company_name, c.tipo_cliente as client_type, c.tipo_documento as document_type,
       c.numero_documento as document_number, c.correo_electronico as email, c.telefono as phone,
       c.ciudad as city, c.direccion as address, p.nombre_completo as contact_name
     from public.clientes c
     left join lateral (select nombre_completo from public.contactos where cliente_id=c.id
       order by es_contacto_principal desc, fecha_creacion asc limit 1) p on true
-    where upper(btrim(coalesce(c.tipo_documento,'')))='NIT'
-      and regexp_replace(coalesce(c.numero_documento,''),'[^0-9]','','g') like $1
-    order by case when regexp_replace(coalesce(c.numero_documento,''),'[^0-9]','','g')=$2 then 0 else 1 end,
-      c.fecha_creacion desc limit 8`, [`${nit}%`, nit]);
+    where upper(btrim(coalesce(c.tipo_documento,'')))=$1
+      and regexp_replace(upper(coalesce(c.numero_documento,'')), '[^[:alnum:]]', '', 'g') like $2
+    order by case when regexp_replace(upper(coalesce(c.numero_documento,'')), '[^[:alnum:]]', '', 'g')=$3 then 0 else 1 end,
+      c.fecha_creacion desc limit 8`, [documentType, `${documentNumber}%`, documentNumber]);
 }
 
 function columnsForInsert(def, data, user) {
@@ -288,14 +293,17 @@ export async function create(entity, body, user) {
   }
   const data = normalize(entity, body);
   const clientProfile = body?.clientProfile && typeof body.clientProfile === 'object' ? body.clientProfile : {};
+  const clientDocumentType = String(clientProfile.document_type ?? '').trim().toUpperCase();
+  const profileClientType = String(clientProfile.client_type ?? '').trim().toLowerCase();
   const clientDocumentNumber = String(clientProfile.document_number ?? '').trim();
   const clientCity = String(clientProfile.city ?? '').trim();
   const clientAddress = String(clientProfile.address ?? '').trim();
   if (entity === 'leads' && ((data.status && data.status !== 'nuevo') || (data.sales_phase && data.sales_phase !== 'prospecto_recibido'))) {
     throw bad('Una oportunidad nueva debe iniciar en la fase Prospecto recibido. Avánzala desde Comercial conforme completes cada requisito.');
   }
-  if (entity === 'leads' && !normalizeNit(clientDocumentNumber)) {
-    throw bad('Registra el NIT de la empresa en la Fase 1 para identificar o crear su cliente principal.');
+  if (entity === 'leads' && (!['empresa', 'persona'].includes(profileClientType) || !CLIENT_DOCUMENT_TYPES.has(clientDocumentType)
+    || (profileClientType === 'empresa' && clientDocumentType !== 'NIT') || !normalizeDocument(clientDocumentType, clientDocumentNumber))) {
+    throw bad('Registra un tipo de cliente, tipo de documento y número de identificación válidos. Las empresas deben usar NIT.');
   }
   if (entity === 'client_service_engagements') {
     if (data.department === 'Desarrollo' && !data.project_id) throw bad('Los servicios de Desarrollo deben vincularse a un proyecto.');
@@ -313,25 +321,27 @@ export async function create(entity, body, user) {
         const inserted = await client.query(sql, values);
         const lead = inserted.rows[0];
         const companyName = lead.company_name || lead.contact_name;
-        const nit = normalizeNit(clientDocumentNumber);
-        await client.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [`cliente-nit:${nit}`]);
-        const matchingClients = await client.query(`select id, nombre_empresa, direccion, ciudad
+        const normalizedDocument = normalizeDocument(clientDocumentType, clientDocumentNumber);
+        await client.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [`cliente-doc:${clientDocumentType}:${normalizedDocument}`]);
+        const matchingClients = await client.query(`select id, nombre_empresa, tipo_cliente, direccion, ciudad
           from public.clientes
-          where upper(btrim(coalesce(tipo_documento, ''))) = 'NIT'
-            and regexp_replace(coalesce(numero_documento, ''), '[^0-9]', '', 'g') = $1
+          where upper(btrim(coalesce(tipo_documento, ''))) = $1
+            and regexp_replace(upper(coalesce(numero_documento, '')), '[^[:alnum:]]', '', 'g') = $2
           order by fecha_creacion asc
-          limit 2`, [nit]);
+          limit 2`, [clientDocumentType, normalizedDocument]);
         if (matchingClients.rows.length > 1) {
-          throw bad('Ya hay más de un cliente con ese NIT. Gerencia debe consolidar esas fichas antes de crear la oportunidad.');
+          throw bad('Ya hay más de una ficha con ese tipo y número de documento. Gerencia debe consolidarlas antes de crear la oportunidad.');
         }
 
         let clientId;
         let clientName;
+        let clientType;
         let clientAction;
         if (matchingClients.rows.length === 1) {
           const matched = matchingClients.rows[0];
           clientId = matched.id;
           clientName = matched.nombre_empresa;
+          clientType = matched.tipo_cliente;
           clientAction = 'linked';
           await client.query(`update public.clientes
             set direccion = coalesce(nullif(btrim(direccion), ''), $1),
@@ -340,11 +350,12 @@ export async function create(entity, body, user) {
         } else {
           const createdClient = await client.query(`insert into public.clientes
             (codigo_cliente,nombre_empresa,tipo_cliente,tipo_documento,numero_documento,correo_electronico,telefono,direccion,ciudad,estado,observaciones,creado_por)
-            values ($1,$2,'empresa','NIT',$3,$4,$5,$6,$7,'prospecto',$8,$9) returning id, nombre_empresa`,
-          [`CLI-${randomUUID().slice(0, 8).toUpperCase()}`, companyName, clientDocumentNumber, lead.email || null, lead.phone || null,
+            values ($1,$2,$3,$4,$5,$6,$7,$8,$9,'prospecto',$10,$11) returning id, nombre_empresa`,
+          [`CLI-${randomUUID().slice(0, 8).toUpperCase()}`, companyName, profileClientType, clientDocumentType, clientDocumentNumber, lead.email || null, lead.phone || null,
             clientAddress || null, clientCity || null, `Creado desde Comercial. Oportunidad ${lead.id}.`, user?.id || null]);
           clientId = createdClient.rows[0].id;
           clientName = createdClient.rows[0].nombre_empresa;
+          clientType = profileClientType;
           clientAction = 'created';
         }
 
@@ -376,7 +387,7 @@ export async function create(entity, body, user) {
         const linked = await client.query(`update public.prospectos
           set cliente_convertido_id=$1 where id=$2 returning ${selectColumns(entity)}`,
         [clientId, lead.id]);
-        return { ...linked.rows[0], client_link: { action: clientAction, name: clientName } };
+        return { ...linked.rows[0], client_link: { action: clientAction, id: clientId, name: clientName, client_type: clientType } };
       });
     }
     return await queryOne(sql, values);
@@ -526,14 +537,14 @@ export async function update(entity, id, body, user) {
         if (!current.rows[0]) { const e = new Error('Registro no encontrado.'); e.status = 404; throw e; }
         const documentType = Object.hasOwn(data, 'document_type') ? data.document_type : current.rows[0].tipo_documento;
         const documentNumber = Object.hasOwn(data, 'document_number') ? data.document_number : current.rows[0].numero_documento;
-        const nit = normalizeNit(documentNumber);
-        if (String(documentType || '').trim().toUpperCase() === 'NIT' && nit) {
-          await client.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [`cliente-nit:${nit}`]);
+        const normalizedDocument = normalizeDocument(documentType, documentNumber);
+        if (documentType && normalizedDocument) {
+          await client.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [`cliente-doc:${String(documentType).trim().toUpperCase()}:${normalizedDocument}`]);
           const duplicate = await client.query(`select id from public.clientes
-            where id<>$1 and upper(btrim(coalesce(tipo_documento, '')))='NIT'
-              and regexp_replace(coalesce(numero_documento, ''), '[^0-9]', '', 'g')=$2
-            limit 1`, [id, nit]);
-          if (duplicate.rowCount) throw bad('Ya existe otra ficha con ese NIT. Usa la ficha principal existente o consolida el duplicado antes de cambiarlo.');
+            where id<>$1 and upper(btrim(coalesce(tipo_documento, '')))=$2
+              and regexp_replace(upper(coalesce(numero_documento, '')), '[^[:alnum:]]', '', 'g')=$3
+            limit 1`, [id, String(documentType).trim().toUpperCase(), normalizedDocument]);
+          if (duplicate.rowCount) throw bad('Ya existe otra ficha con ese tipo y número de documento. Usa la ficha principal existente o consolida el duplicado antes de cambiarlo.');
         }
         const updated = await client.query(sql, [...values, id]);
         return updated.rows[0];

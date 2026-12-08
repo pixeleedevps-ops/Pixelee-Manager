@@ -4,6 +4,7 @@ import { checkLoginAttempts } from '../middleware/loginRateLimit.js';
 import * as auth from '../controllers/authController.js';
 import * as res from '../controllers/resourceController.js';
 import * as an from '../controllers/analyticsController.js';
+import * as contracts from '../controllers/contractController.js';
 
 /** Envuelve handlers async para que los errores lleguen al middleware de errores. */
 function wrap(fn) {
@@ -30,7 +31,7 @@ export function buildRoutes() {
   // Catálogo del esquema real y opciones de FK (para formularios dinámicos)
   api.get('/schema', wrap(res.getSchema));
   api.get('/options', wrap(res.getOptions));
-  api.get('/commercial/client-search', wrap(res.findClientsByNit));
+  api.get('/commercial/client-search', wrap(res.findClientsByIdentification));
 
   // CRUD genérico sobre las 37 entidades del esquema real
   const resources = Router();
@@ -56,6 +57,14 @@ export function buildRoutes() {
   api.get('/financials/project/:id', wrap(an.projectFinancials));
   api.post('/management/distributions/preview', wrap(an.previewDistribution));
   api.post('/accounting/document-totals', wrap(an.documentTotals));
+
+  // Contrato DOCX/PDF de Pauta de Redes
+  api.get('/contracts/pauta-redes/clients', wrap(contracts.clients));
+  api.put('/contracts/opportunities/:id/client', wrap(contracts.linkClient));
+  api.get('/contracts/pauta-redes/history', wrap(contracts.history));
+  api.get('/contracts/pauta-redes/:id/links', wrap(contracts.links));
+  api.post('/contracts/pauta-redes/preview', wrap(contracts.preview));
+  api.post('/contracts/pauta-redes/generate', wrap(contracts.generate));
 
   return api;
 }

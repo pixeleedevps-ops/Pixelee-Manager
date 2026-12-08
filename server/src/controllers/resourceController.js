@@ -1,6 +1,7 @@
 import { CATALOG, ENTITIES, publicSchema, ALL_PERMISSIONS } from '../services/catalog.js';
 import * as crud from '../services/crud.js';
 import { getAllOptions } from '../services/options.js';
+import { ensureClientStorageFolder } from '../services/clientStorage.js';
 import { ROLE_LABELS, hasPermission, isGerenciaRole, canAccessCommercial } from '../middleware/auth.js';
 
 function deny(res, perm) {
@@ -31,9 +32,9 @@ export async function getOptions(req, res) {
   return res.json({ options: await getAllOptions(keys, { leadId: req.query.lead_id }) });
 }
 
-export async function findClientsByNit(req, res) {
+export async function findClientsByIdentification(req, res) {
   if (!canAccessCommercial(req.user.role)) return deny(res, 'commercial.view');
-  const items = await crud.findClientsByNit(req.query.nit || '');
+  const items = await crud.findClientsByIdentification(req.query.document_type || '', req.query.document_number || '');
   return res.json({ items });
 }
 
@@ -129,7 +130,25 @@ export async function create(req, res) {
   const scopedDepartment = { marketing: 'Marketing', desarrollo: 'Desarrollo', soporte: 'Operaciones' }[req.user.role];
   if (req.params.entity === 'client_service_engagements' && scopedDepartment && req.body?.department !== scopedDepartment) return deny(res, 'services.manage');
   const row = await crud.create(req.params.entity, req.body, req.user);
-  return res.status(201).json({ item: row });
+  let storageFolder;
+  const clientToProvision = req.params.entity === 'clients'
+    ? row
+    : req.params.entity === 'leads' && row?.client_link?.id
+      ? { id: row.client_link.id, company_name: row.client_link.name }
+      : null;
+  if (clientToProvision) {
+    try {
+      storageFolder = { ...await ensureClientStorageFolder(clientToProvision, req.accessToken), ready: true };
+    } catch (error) {
+      console.error('[storage] client folder provisioning failed', {
+        requestId: req.requestId,
+        clientId: clientToProvision.id,
+        code: error.code || 'STORAGE_ERROR',
+      });
+      storageFolder = { folder: null, ready: false };
+    }
+  }
+  return res.status(201).json({ item: row, ...(storageFolder ? { storageFolder } : {}) });
 }
 
 /** PUT /api/resources/:entity/:id */

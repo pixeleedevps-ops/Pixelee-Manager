@@ -106,6 +106,7 @@ export default function ModulePage({ title, description, overview, tabs, default
 
       {tab === '__overview'
         ? overview
+        : current?.render ? current.render()
         : current?.to ? (
           <div className="rounded-xl border border-slate-200 bg-white p-5 flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -127,6 +128,7 @@ export default function ModulePage({ title, description, overview, tabs, default
             allowCreate={current.allowCreate}
             allowEdit={current.allowEdit}
             allowDelete={current.allowDelete}
+            generateContract={current.generateContract}
             defaultFilters={{ ...(current.defaultFilters || {}), ...urlFilters }}
             autoCreate={searchParams.get('create') === current.entity}
             onAutoCreateHandled={clearCreateSignal}
