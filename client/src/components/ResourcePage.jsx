@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Plus, Pencil, Trash2, Eye, ChevronLeft, ChevronRight, ArrowLeft, ArrowRight,
-  X, Inbox, ExternalLink, FolderKanban, Building2,
+  X, Inbox, ExternalLink, FolderKanban, Building2, FileSignature,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { get, post, put, del } from '../lib/api';
@@ -16,6 +16,7 @@ import {
   EmptyState, Spinner, ConfirmDialog, Toast,
 } from './ui';
 import DataTable from './DataTable';
+import PautaRedesContracts from './PautaRedesContracts';
 
 const COMMERCIAL_PHASES = [
   'prospecto_recibido', 'contacto_calificacion', 'alcance_definido',
@@ -165,7 +166,7 @@ function FormField({ name, def, value, onChange, options, entity }) {
     contact_name: 'Nombre de la persona con quien se habló o a quien se contactará.',
     source: 'Dónde se conoció el prospecto. Ejemplo: referido, formulario web, Instagram o evento.',
     interest: 'Producto o servicio que busca el prospecto y necesidad que manifestó.',
-    client_nit: 'NIT de la empresa. Se usa para encontrar la ficha principal y evitar crear un cliente duplicado.',
+    client_document_number: 'Número de identificación del cliente. Busca por NIT para empresas o cédula para personas naturales; evita puntos y espacios.',
     client_city: 'Ciudad de la empresa. Si la ficha ya existe, este dato solo completa el campo cuando está vacío.',
     client_address: 'Dirección principal de la empresa. Si la ficha ya existe, este dato solo completa el campo cuando está vacío.',
     estimated_value: 'Valor aproximado de la oportunidad comercial, antes de cerrar la venta.',
@@ -336,7 +337,7 @@ function FormField({ name, def, value, onChange, options, entity }) {
 export default function ResourcePage({
   entity, title, description, compact = false,
   defaultFilters = {}, onChanged, onFiltersCleared, display = 'table', summaryFields = [], autoCreate = false, onAutoCreateHandled,
-  visibleFields, allowCreate, allowEdit, allowDelete, hideFilters = false,
+  visibleFields, allowCreate, allowEdit, allowDelete, hideFilters = false, generateContract = false,
 }) {
   const { schema, schemaLoading, options, reloadOptions, can, user } = useAuth();
   const def = useMemo(
@@ -361,29 +362,32 @@ export default function ResourcePage({
   const [toast, setToast] = useState('');
   const [form, setForm] = useState(null);
   const [formValues, setFormValues] = useState({});
-  const [nitMatches, setNitMatches] = useState([]);
-  const [nitSearching, setNitSearching] = useState(false);
+  const [identityMatches, setIdentityMatches] = useState([]);
+  const [identitySearching, setIdentitySearching] = useState(false);
   const [selectedExistingClient, setSelectedExistingClient] = useState(false);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState('');
   const [detail, setDetail] = useState(null);
   const [confirm, setConfirm] = useState(null);
+  const [contractOpportunity, setContractOpportunity] = useState(null);
 
   useEffect(() => {
-    if (entity !== 'leads' || form?.mode !== 'create') { setNitMatches([]); return undefined; }
-    const nit = String(formValues.client_nit || '').replace(/\D/g, '');
-    if (nit.length < 5) { setNitMatches([]); setNitSearching(false); return undefined; }
+    if (entity !== 'leads' || form?.mode !== 'create') { setIdentityMatches([]); return undefined; }
+    const documentType = String(formValues.client_document_type || '').trim().toUpperCase();
+    const documentNumber = String(formValues.client_document_number || '').trim();
+    const normalized = documentNumber.replace(/[^\p{L}\p{N}]/gu, '');
+    if (!documentType || normalized.length < 4) { setIdentityMatches([]); setIdentitySearching(false); return undefined; }
     let cancelled = false;
     const timer = setTimeout(async () => {
-      setNitSearching(true);
+      setIdentitySearching(true);
       try {
-        const result = await get('/commercial/client-search', { nit });
-        if (!cancelled) setNitMatches(result.items || []);
-      } catch { if (!cancelled) setNitMatches([]); }
-      finally { if (!cancelled) setNitSearching(false); }
+        const result = await get('/commercial/client-search', { document_type: documentType, document_number: documentNumber });
+        if (!cancelled) setIdentityMatches(result.items || []);
+      } catch { if (!cancelled) setIdentityMatches([]); }
+      finally { if (!cancelled) setIdentitySearching(false); }
     }, 300);
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [entity, form?.mode, formValues.client_nit]);
+  }, [entity, form?.mode, formValues.client_document_type, formValues.client_document_number]);
 
   // Debounce de búsqueda
   useEffect(() => {
@@ -424,14 +428,21 @@ export default function ResourcePage({
       initial[k] = f.type.replace('!', '') === 'b' ? false : '';
     }
     if (entity === 'leads') {
-      initial.client_nit = '';
+      initial.client_type = 'empresa';
+      initial.client_document_type = 'NIT';
+      initial.client_document_number = '';
       initial.client_city = '';
       initial.client_address = '';
     }
     for (const [k, v] of Object.entries(defaultFilters)) if (k in initial) initial[k] = v;
+    if (entity === 'leads') {
+      initial.client_type = defaultFilters.client_type || 'empresa';
+      initial.client_document_type = defaultFilters.client_document_type || (initial.client_type === 'empresa' ? 'NIT' : 'CC');
+      initial.client_document_number = defaultFilters.client_document_number || '';
+    }
     setFormValues(initial);
-    setNitMatches([]);
-    setSelectedExistingClient(false);
+    setIdentityMatches([]);
+    setSelectedExistingClient(Boolean(entity === 'leads' && defaultFilters.converted_client_id));
     setFormError('');
     setForm({ mode: 'create' });
   };
@@ -491,8 +502,8 @@ export default function ResourcePage({
 
   const save = async (e) => {
     e.preventDefault();
-    if (entity === 'leads' && form?.mode === 'create' && !String(formValues.client_nit || '').replace(/\D/g, '')) {
-      setFormError('Ingresa el NIT de la empresa. Lo usaremos para encontrar o crear su ficha principal.');
+    if (entity === 'leads' && form?.mode === 'create' && !String(formValues.client_document_number || '').trim()) {
+      setFormError('Ingresa el número de identificación. Lo usaremos para encontrar o crear la ficha principal.');
       return;
     }
     setSaving(true);
@@ -505,7 +516,8 @@ export default function ResourcePage({
       ));
       if (entity === 'leads' && editingForm.mode === 'create') {
         payload.clientProfile = {
-          document_type: 'NIT', document_number: formValues.client_nit,
+          client_type: formValues.client_type,
+          document_type: formValues.client_document_type, document_number: formValues.client_document_number,
           city: formValues.client_city || '', address: formValues.client_address || '',
         };
       }
@@ -515,9 +527,14 @@ export default function ResourcePage({
       else response = await post(`/resources/${entity}`, payload);
       setForm(null);
       const clientLink = entity === 'leads' && editingForm.mode === 'create' ? response?.item?.client_link : null;
-      setToast(clientLink
-        ? clientLink.action === 'linked' ? `Oportunidad vinculada a ${clientLink.name}.` : `Cliente principal ${clientLink.name} y oportunidad creados.`
-        : editingForm.mode === 'edit' ? 'Registro actualizado.' : 'Registro creado.');
+      const createdClient = entity === 'clients' && editingForm.mode === 'create';
+      const folderWarning = (createdClient || !!clientLink) && response?.storageFolder?.ready === false;
+      setToast(folderWarning
+        ? 'Cliente creado, pero no se pudo preparar su carpeta de contratos. Revisa las políticas de Storage.'
+        : clientLink
+          ? clientLink.action === 'linked' ? `Oportunidad vinculada a ${clientLink.name}.` : `Cliente principal ${clientLink.name} y oportunidad creados.`
+          : createdClient && response?.storageFolder?.ready ? 'Cliente y carpeta privada de contratos creados.'
+            : editingForm.mode === 'edit' ? 'Registro actualizado.' : 'Registro creado.');
       await reloadOptions(optionKeys, true);
       setSelectedExistingClient(false);
       await load();
@@ -704,7 +721,7 @@ export default function ResourcePage({
               : undefined,
             renderCell: (params) => renderValue(field, params.row[field], fieldDef, options),
           })),
-          ...((hasRowIdentity || canEdit || canDelete) ? [{
+          ...((hasRowIdentity || canEdit || canDelete || (entity === 'leads' && generateContract && canManage)) ? [{
             field: '__actions', headerName: 'Acciones', sortable: false, filterable: false,
             minWidth: entity === 'leads' ? 300 : 120, flex: entity === 'leads' ? 1.5 : 0.45,
             renderCell: ({ row }) => <div className="flex min-w-0 items-center gap-1 overflow-x-auto py-1">
@@ -713,10 +730,17 @@ export default function ResourcePage({
               {entity === 'leads' && canManage && COMMERCIAL_PHASES.indexOf(row.sales_phase || 'prospecto_recibido') > 0 && <button onClick={() => moveLeadPhase(row, -1)} className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-[#b4ff1e] hover:bg-white/5" title="Devolver una fase"><ArrowLeft size={14} /> F{COMMERCIAL_PHASES.indexOf(row.sales_phase || 'prospecto_recibido')}</button>}
               {entity === 'leads' && canManage && COMMERCIAL_PHASES.indexOf(row.sales_phase || 'prospecto_recibido') >= 0 && COMMERCIAL_PHASES.indexOf(row.sales_phase || 'prospecto_recibido') < COMMERCIAL_PHASES.length - 1 && <button onClick={() => moveLeadPhase(row, 1)} className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-[#b4ff1e] hover:bg-white/5" title="Avanzar una fase"><ArrowRight size={14} /> F{COMMERCIAL_PHASES.indexOf(row.sales_phase || 'prospecto_recibido') + 2}</button>}
               {entity === 'leads' && canManage && row.sales_phase === 'alcance_definido' && <button onClick={() => openDetail(row.id)} className="shrink-0 rounded-md px-2 py-1 text-xs font-medium text-cyan-300 hover:bg-white/5">Cotizar</button>}
+              {entity === 'leads' && generateContract && canManage && row.sales_phase === 'contrato_firmado' && <button onClick={() => setContractOpportunity(row)} className="inline-flex shrink-0 items-center gap-1 rounded-md bg-[#b4ff1e] px-2.5 py-1 text-xs font-semibold text-[#101208] hover:bg-[#c9ff52]" title="Generar contrato para esta oportunidad"><FileSignature size={13} /> Generar</button>}
               {canDelete && <button onClick={() => setConfirm({ id: row.id, name: row[columns[0][0]] })} className="rounded-md p-1.5 text-slate-400 hover:bg-red-500/10 hover:text-red-400" title="Eliminar" aria-label="Eliminar"><Trash2 size={15} /></button>}
             </div>,
           }] : []),
         ]}
+      />}
+
+      {generateContract && entity === 'leads' && contractOpportunity && <PautaRedesContracts
+        opportunity={contractOpportunity}
+        onClose={() => setContractOpportunity(null)}
+        onCompleted={() => { load(); }}
       />}
 
       {/* Formulario crear/editar */}
@@ -729,29 +753,47 @@ export default function ResourcePage({
         <form onSubmit={save} className="grid grid-cols-1 sm:grid-cols-2 gap-x-4">
           {entity === 'leads' && form?.mode === 'create' && <section className="sm:col-span-2 my-2 rounded-xl border border-[#b4ff1e]/20 bg-[#b4ff1e]/5 p-4">
             <h3 className="text-sm font-semibold text-slate-100">Cliente principal</h3>
-            <p className="mt-1 mb-3 text-xs text-slate-400">Ingresa el NIT para buscar empresas existentes. Al seleccionar una, su información se copiará a la oportunidad y quedará vinculada a su ficha principal.</p>
+            <p className="mt-1 mb-3 text-xs text-slate-400">Indica si el cliente es empresa o persona natural y busca por su NIT, cédula u otro documento. Si ya existe, selecciónalo para vincular la oportunidad a su ficha principal.</p>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4">
+              <Field label="Tipo de cliente" help="Empresa utiliza NIT. Persona natural utiliza cédula u otro documento personal.">
+                <Select value={formValues.client_type || 'empresa'} onChange={(e) => {
+                  const clientType = e.target.value;
+                  setSelectedExistingClient(false); setIdentityMatches([]);
+                  setFormValues((prev) => ({ ...prev, client_type: clientType, client_document_type: clientType === 'empresa' ? 'NIT' : 'CC', client_document_number: '', converted_client_id: '' }));
+                }}>
+                  <option value="empresa">Empresa</option><option value="persona">Persona natural</option>
+                </Select>
+              </Field>
+              <Field label="Tipo de documento" required help="Para empresa selecciona NIT. Para persona natural, cédula de ciudadanía (CC) u otro documento disponible.">
+                <Select value={formValues.client_document_type || ''} onChange={(e) => {
+                  setSelectedExistingClient(false); setIdentityMatches([]);
+                  setFormValues((prev) => ({ ...prev, client_document_type: e.target.value, client_document_number: '', converted_client_id: '' }));
+                }}>
+                  {(formValues.client_type === 'empresa' ? [['NIT','NIT']] : IDENTIFICATION_DOCUMENT_TYPES.filter(([code]) => code !== 'NIT'))
+                    .map(([code,title]) => <option key={code} value={code}>{title}</option>)}
+                </Select>
+              </Field>
               <div className="relative sm:col-span-2">
-                <FormField name="client_nit" def={{ type: 's!', label: 'NIT de la empresa' }} value={formValues.client_nit}
-                  onChange={(k, v) => { setSelectedExistingClient(false); setFormValues((prev) => ({ ...prev, [k]: v })); }} options={options} />
-                {nitSearching && <p className="mt-1 text-xs text-slate-400">Buscando clientes…</p>}
-                {nitMatches.length > 0 && !selectedExistingClient && <div className="mt-1 max-h-48 overflow-auto rounded-lg border border-slate-600 bg-[#171a15] shadow-xl" role="listbox" aria-label="Clientes con NIT similar">
-                  {nitMatches.map((client) => <button type="button" key={client.id} onClick={() => {
-                    setSelectedExistingClient(true); setNitMatches([]);
-                    setFormValues((prev) => ({ ...prev, client_nit: client.document_number || prev.client_nit,
+                <FormField name="client_document_number" def={{ type: 's!', label: formValues.client_document_type === 'NIT' ? 'NIT' : 'Número de documento' }} value={formValues.client_document_number}
+                  onChange={(k, v) => { setSelectedExistingClient(false); setFormValues((prev) => ({ ...prev, [k]: v, converted_client_id: '' })); }} options={options} />
+                {identitySearching && <p className="mt-1 text-xs text-slate-400">Buscando clientes…</p>}
+                {identityMatches.length > 0 && !selectedExistingClient && <div className="mt-1 max-h-48 overflow-auto rounded-lg border border-slate-600 bg-[#171a15] shadow-xl" role="listbox" aria-label="Clientes con identificación coincidente">
+                  {identityMatches.map((client) => <button type="button" key={client.id} onClick={() => {
+                    setSelectedExistingClient(true); setIdentityMatches([]);
+                    setFormValues((prev) => ({ ...prev, client_type: client.client_type || prev.client_type, client_document_type: client.document_type || prev.client_document_type, client_document_number: client.document_number || prev.client_document_number,
                       company_name: client.company_name || prev.company_name, client_city: client.city || '', client_address: client.address || '',
                       contact_name: client.contact_name || prev.contact_name, email: client.email || prev.email,
                       phone: client.phone || prev.phone, converted_client_id: client.id }));
                   }} className="block w-full border-b border-white/5 px-3 py-2 text-left last:border-0 hover:bg-white/5">
-                    <span className="block text-sm font-medium text-white">{client.company_name}</span><span className="text-xs text-slate-400">NIT {client.document_number}{client.city ? ` · ${client.city}` : ''}</span>
+                    <span className="block text-sm font-medium text-white">{client.company_name}</span><span className="text-xs text-slate-400">{client.document_type} {client.document_number}{client.city ? ` · ${client.city}` : ''}</span>
                   </button>)}
                 </div>}
                 {selectedExistingClient && <p className="mt-1 text-xs text-[#b4ff1e]">Cliente existente seleccionado y vinculado.</p>}
               </div>
-              <FormField name="client_city" def={{ type: 's', label: 'Ciudad' }} value={formValues.client_city}
+              <FormField name="client_city" def={{ type: 's', label: 'Ciudad del cliente' }} value={formValues.client_city}
                 onChange={(k, v) => setFormValues((prev) => ({ ...prev, [k]: v }))} options={options} />
-              <div className="sm:col-span-2"><FormField name="client_address" def={{ type: 's', label: 'Dirección' }} value={formValues.client_address}
-                onChange={(k, v) => setFormValues((prev) => ({ ...prev, [k]: v }))} options={options} /></div>
+              <FormField name="client_address" def={{ type: 's', label: 'Dirección' }} value={formValues.client_address}
+                onChange={(k, v) => setFormValues((prev) => ({ ...prev, [k]: v }))} options={options} />
             </div>
           </section>}
           {Object.entries(def.fields).filter(([name]) => !form?.allowedFields || form.allowedFields.includes(name)).map(([name, f]) => {
@@ -777,7 +819,7 @@ export default function ResourcePage({
             {can('sales.manage') && (() => {
               const primaryContact = detail.related?.contacts?.find((contact) => contact.is_primary) || detail.related?.contacts?.[0];
               const params = new URLSearchParams({ section: 'fase-1', create: 'leads' });
-              const defaults = { company_name: detail.item.company_name, client_nit: detail.item.document_number, client_city: detail.item.city, client_address: detail.item.address, contact_name: primaryContact?.full_name, email: primaryContact?.email, phone: primaryContact?.phone };
+              const defaults = { company_name: detail.item.company_name, client_type: detail.item.client_type || 'empresa', client_document_type: detail.item.document_type || 'NIT', client_document_number: detail.item.document_number, client_city: detail.item.city, client_address: detail.item.address, contact_name: primaryContact?.full_name, email: primaryContact?.email, phone: primaryContact?.phone, converted_client_id: detail.item.id };
               Object.entries(defaults).forEach(([key, value]) => { if (value) params.set(`filter_${key}`, value); });
               return <Link to={`/comercial?${params.toString()}`} className="inline-flex items-center gap-2 rounded-lg border border-slate-700 bg-[#171a15] px-4 py-2 text-sm font-medium text-slate-200 hover:border-[#b4ff1e]/40 hover:text-[#b4ff1e]"><Plus size={15} /> Nueva oportunidad</Link>;
             })()}

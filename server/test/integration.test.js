@@ -156,7 +156,7 @@ test('CRUD completo + relaciones + cálculos contra Supabase real', { skip: !has
   await must('project_costs', { project_id: project.id, cost_type: 'Prueba', description: 'Costo', amount: 10, cost_date: '2026-01-06' });
 
   // 2) Marketing
-  const lead = await must('leads', { contact_name: 'Prospecto prueba', status: 'nuevo', source: 'Web' });
+  const lead = await must('leads', { contact_name: 'Prospecto prueba', status: 'nuevo', source: 'Web', clientProfile: { client_type: 'empresa', document_type: 'NIT', document_number: `900${Date.now()}` } });
   const moved = await put('leads', lead.id, { sales_phase: 'contacto_calificacion' });
   assert.equal(moved.status, 200, 'prospecto entra a la fase de contacto');
   const blocked = await put('leads', lead.id, { sales_phase: 'alcance_definido' });
@@ -281,7 +281,7 @@ test('validaciones: campos obligatorios y entidades de solo lectura', { skip: !h
 test('Comercial: exige las seis fases y entrega a Marketing, Desarrollo y ambos equipos', { skip: !hasDb }, async () => {
   for (const areas of [['Marketing'], ['Desarrollo'], ['Marketing', 'Desarrollo']]) {
     const suffix = randomUUID().slice(0, 8);
-    const lead = await must('leads', { contact_name: `Lead ${suffix}`, company_name: `Empresa ${suffix}`, status: 'nuevo', interest: 'Sitio / pauta', estimated_value: 2000 });
+    const lead = await must('leads', { contact_name: `Lead ${suffix}`, company_name: `Empresa ${suffix}`, status: 'nuevo', interest: 'Sitio / pauta', estimated_value: 2000, clientProfile: { client_type: 'empresa', document_type: 'NIT', document_number: `900${Date.now()}${suffix.replace(/\D/g, '').slice(-4)}` } });
     const phase2 = await put('leads', lead.id, { sales_phase: 'contacto_calificacion' });
     assert.equal(phase2.status, 200);
     const phase3 = await put('leads', lead.id, { sales_phase: 'alcance_definido', meeting_date: '2026-12-03T10:00', meeting_summary: 'Necesidad, presupuesto y decisor confirmados.', interest: 'Servicio digital', estimated_value: 2000, approximate_budget: 2000, estimated_timeline: 'Inicio en enero', decision_maker: 'Persona de prueba' });
