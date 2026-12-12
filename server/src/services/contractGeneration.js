@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -17,6 +16,19 @@ const BUCKET = 'client-contracts';
 const TEMPLATE_BUCKET = 'contract-templates';
 const TEMPLATE_PATH = 'pauta-de-redes/Plantilla_Contrato_Pixelee_docxtemplater.docx';
 const MAX_TEMPLATE_BYTES = 8 * 1024 * 1024;
+
+export const DEVELOPMENT_CONTRACT_TEMPLATES = Object.freeze([
+  { key: 'cursos-enterprise', product: 'Creación de cursos', plan: 'Enterprise', file: 'cursos-enterprise.docx' },
+  { key: 'cursos-growth', product: 'Creación de cursos', plan: 'Growth', file: 'cursos-growth.docx' },
+  { key: 'landing-starter', product: 'Landing page', plan: 'Starter', file: 'landing-starter.docx' },
+  { key: 'landing-growth', product: 'Landing page', plan: 'Growth', file: 'landing-growth.docx' },
+  { key: 'ecommerce-enterprise', product: 'Página e-commerce', plan: 'Enterprise', file: 'ecommerce-enterprise.docx' },
+  { key: 'ecommerce-growth', product: 'Página e-commerce', plan: 'Growth', file: 'ecommerce-growth.docx' },
+  { key: 'ecommerce-starter', product: 'Página e-commerce', plan: 'Starter', file: 'ecommerce-starter.docx' },
+  { key: 'informativa-enterprise', product: 'Página informativa', plan: 'Enterprise', file: 'informativa-enterprise.docx' },
+  { key: 'informativa-growth', product: 'Página informativa', plan: 'Growth', file: 'informativa-growth.docx' },
+  { key: 'informativa-starter', product: 'Página informativa', plan: 'Starter', file: 'informativa-starter.docx' },
+]);
 
 function libreOfficeBinary() {
   const configured = process.env.LIBREOFFICE_PATH?.trim();
@@ -52,6 +64,27 @@ export const contractInputSchema = z.object({
   if (values.es_empresa && !values.documento_representante) {
     ctx.addIssue({ code: 'custom', path: ['documento_representante'], message: 'Indica el documento del representante legal.' });
   }
+});
+
+const contractClientFields = {
+  opportunity_id: z.string().uuid(),
+  client_id: z.string().uuid(),
+  nombre_cliente: z.string().trim().min(2).max(200),
+  documento_cliente: z.string().trim().min(3).max(80),
+  es_empresa: z.boolean(),
+  nombre_representante: z.string().trim().max(200).optional().default(''),
+  documento_representante: z.string().trim().max(80).optional().default(''),
+  fecha_firma: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+};
+
+export const developmentContractInputSchema = z.object({
+  ...contractClientFields,
+  template_key: z.string().refine((key) => DEVELOPMENT_CONTRACT_TEMPLATES.some((item) => item.key === key), 'Selecciona una plantilla de desarrollo disponible.'),
+  valor_total: z.coerce.number().int().positive().max(999_999_999),
+  addons_contratados: z.string().trim().max(1500).optional().default('No aplica'),
+}).superRefine((values, ctx) => {
+  if (values.es_empresa && !values.nombre_representante) ctx.addIssue({ code: 'custom', path: ['nombre_representante'], message: 'Indica el nombre del representante legal.' });
+  if (values.es_empresa && !values.documento_representante) ctx.addIssue({ code: 'custom', path: ['documento_representante'], message: 'Indica el documento del representante legal.' });
 });
 
 const UNITS = ['', 'uno', 'dos', 'tres', 'cuatro', 'cinco', 'seis', 'siete', 'ocho', 'nueve'];
@@ -127,7 +160,7 @@ function storageObjectUrl(bucket, objectPath, operation = 'object') {
   return `${config.supabaseUrl}/storage/v1/${operation}/${bucket}/${encoded}`;
 }
 
-async function storageCall(url, { token, method = 'GET', body, contentType } = {}) {
+async function storageCall(url, { token, method = 'GET', body, contentType, upsert = false } = {}) {
   if (!config.supabaseUrl || !config.supabaseKey || !token) {
     const error = new Error('Supabase Storage no está configurado para generar el contrato.');
     error.status = 503;
@@ -135,6 +168,7 @@ async function storageCall(url, { token, method = 'GET', body, contentType } = {
   }
   const headers = { apikey: config.supabaseKey, Authorization: `Bearer ${token}` };
   if (contentType) headers['Content-Type'] = contentType;
+  if (upsert) headers['x-upsert'] = 'true';
   const response = await fetch(url, { method, headers, body });
   if (!response.ok) {
     const error = new Error(response.status === 404
@@ -158,10 +192,86 @@ export async function downloadContractTemplate(accessToken) {
   return buffer;
 }
 
+export async function downloadDevelopmentContractTemplate(templateKey, accessToken) {
+  const selection = DEVELOPMENT_CONTRACT_TEMPLATES.find((item) => item.key === templateKey);
+  if (!selection) {
+    const error = new Error('La plantilla de desarrollo seleccionada no está disponible.');
+    error.status = 400;
+    throw error;
+  }
+  const response = await storageCall(storageObjectUrl(TEMPLATE_BUCKET, `desarrollo-web/${selection.file}`, 'object/authenticated'), { token: accessToken });
+  const buffer = Buffer.from(await response.arrayBuffer());
+  if (!buffer.length || buffer.length > MAX_TEMPLATE_BYTES) {
+    const error = new Error('La plantilla Word está vacía o excede el tamaño permitido.');
+    error.status = 422;
+    throw error;
+  }
+  return buffer;
+}
+
+function prepareDevelopmentTemplate(templateBuffer) {
+  const zip = new PizZip(templateBuffer);
+  const documentXml = zip.file('word/document.xml')?.asText();
+  if (!documentXml) throw new Error('La plantilla no contiene el documento Word principal.');
+  let xml = documentXml
+    .replaceAll('XXXXXXXXXXXXXXXXXXXXXXXX', '{{nombre_cliente}}')
+    .replaceAll('XXXXXXXXXXXXXXXXXXXXX', '{{firma_nombre_2}}')
+    .replaceAll('XXXXXXXXXXX', '{{firma_nombre_1}}')
+    .replaceAll('0.000.000.000', '{{documento_cliente}}')
+    .replaceAll('COP $ 000.000 (xxxxxxxxxxxxxxxx mil pesos colombianos)', 'COP $ {{valor_total}} ({{valor_letras}})')
+    .replaceAll('COP $000.000 (xxxxxxxxxxxxx mil pesos colombianos).', 'COP ${{valor_total}} ({{valor_letras}}).')
+    .replaceAll('xxxxxxxxxxxxxxxx', '{{fecha_dia_palabras}}')
+    .replaceAll('202X', '{{fecha_anio}}')
+    .replaceAll('{{addons_contratados}}', '{{addons_contratados}}');
+  xml = xml.replace(/<w:p\b[^>]*>[\s\S]*?<\/w:p>/g, (paragraph) => {
+    if (!paragraph.includes('{{fecha_dia_palabras}}')) return paragraph;
+    return paragraph
+      .replace(/(<w:t(?:\s+[^>]*)?>)00(<\/w:t>)/, '$1{{fecha_dia}}$2')
+      .replace(/(<w:t(?:\s+[^>]*)?>)Mes(<\/w:t>)/, '$1{{fecha_mes}}$2');
+  });
+  xml = xml.replace(/<w:r\b[^>]*>[\s\S]*?<\/w:r>/g, (run) => (
+    run.includes('{{') ? run.replace(/<w:highlight\b[^>]*\/>/g, '') : run
+  ));
+  zip.file('word/document.xml', xml);
+  return zip.generate({ type: 'nodebuffer', compression: 'DEFLATE' });
+}
+
+export function developmentDocxtemplaterData(values) {
+  const selection = DEVELOPMENT_CONTRACT_TEMPLATES.find((item) => item.key === values.template_key);
+  if (!selection) throw new Error('La plantilla de desarrollo seleccionada no está disponible.');
+  const date = new Date(`${values.fecha_firma}T12:00:00.000Z`);
+  const clientName = values.es_empresa
+    ? `${values.nombre_cliente}, sociedad identificada con NIT ${values.documento_cliente}, representada legalmente por ${values.nombre_representante}`
+    : values.nombre_cliente;
+  const signatureName = values.es_empresa ? `${values.nombre_cliente} · ${values.nombre_representante}` : values.nombre_cliente;
+  const [signatureFirst, ...signatureRest] = signatureName.trim().split(/\s+/);
+  return {
+    ...values,
+    service: 'Desarrollo Web',
+    product: selection.product,
+    plan: selection.plan,
+    nombre_cliente: clientName,
+    documento_cliente: values.es_empresa ? values.documento_representante : values.documento_cliente,
+    firma_nombre_1: signatureFirst || signatureName,
+    firma_nombre_2: signatureRest.join(' '),
+    valor_total: formatMoney(values.valor_total),
+    valor_letras: `${apocopateUno(numberToSpanishWords(values.valor_total))} pesos colombianos`.toLocaleUpperCase('es-CO'),
+    fecha_dia_palabras: numberToSpanishWords(date.getUTCDate()),
+    fecha_dia: String(date.getUTCDate()).padStart(2, '0'),
+    fecha_mes: new Intl.DateTimeFormat('es-CO', { month: 'long', timeZone: 'UTC' }).format(date),
+    fecha_anio: String(date.getUTCFullYear()),
+    addons_contratados: values.addons_contratados || 'No aplica',
+  };
+}
+
+export function renderDevelopmentContractDocx(templateBuffer, data) {
+  return renderContractDocx(prepareDevelopmentTemplate(templateBuffer), data);
+}
+
 export function renderContractDocx(templateBuffer, data) {
   try {
     const zip = new PizZip(templateBuffer);
-    const document = new Docxtemplater(zip, { paragraphLoop: true, linebreaks: true });
+    const document = new Docxtemplater(zip, { paragraphLoop: true, linebreaks: true, delimiters: { start: '{{', end: '}}' } });
     document.render(data);
     return document.getZip().generate({ type: 'nodebuffer', compression: 'DEFLATE' });
   } catch (cause) {
@@ -207,27 +317,22 @@ export async function convertDocxToPdf(docxBuffer) {
   }
 }
 
-export async function uploadGeneratedContract({ client, accessToken, docxBuffer, pdfBuffer }) {
-  const folder = clientStorageFolder(client);
-  const generationId = randomUUID();
-  const date = new Date().toISOString().slice(0, 10).replaceAll('-', '');
-  const baseName = `pauta-de-redes-${date}-${generationId}`;
-  const files = [
-    { ext: 'docx', type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', buffer: docxBuffer },
-    { ext: 'pdf', type: 'application/pdf', buffer: pdfBuffer },
-  ];
-  const paths = {};
-  for (const file of files) {
-    const objectPath = `${folder}/${baseName}.${file.ext}`;
-    await storageCall(storageObjectUrl(BUCKET, objectPath), {
-      token: accessToken,
-      method: 'POST',
-      body: file.buffer,
-      contentType: file.type,
-    });
-    paths[file.ext] = objectPath;
-  }
-  return { id: generationId, folder, ...paths };
+export async function uploadSignedContract({ client, accessToken, contractId, projectCode, pdfBuffer, serviceSlug = 'pauta-de-redes' }) {
+  const root = clientStorageFolder(client);
+  const projectFolder = `${String(client.company_name || 'cliente')}-${String(projectCode || '')}`
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+    .replace(/[^a-z0-9-]+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '').slice(0, 100);
+  if (!/^PRJ-[A-F0-9]{12}$/.test(String(projectCode || ''))) throw new Error('La oportunidad no tiene un ID de proyecto válido.');
+  const safeSlug = String(serviceSlug).replace(/[^a-z0-9-]+/gi, '-').replace(/-+/g, '-').replace(/^-|-$/g, '').slice(0, 70) || 'contrato';
+  const objectPath = `${root}/${projectFolder}/${safeSlug}-firmado-${contractId}.pdf`;
+  await storageCall(storageObjectUrl(BUCKET, objectPath), {
+    token: accessToken,
+    method: 'POST',
+    body: pdfBuffer,
+    contentType: 'application/pdf',
+    upsert: true,
+  });
+  return objectPath;
 }
 
 export async function createContractSignedUrl({ accessToken, objectPath, expiresIn = 3600 }) {

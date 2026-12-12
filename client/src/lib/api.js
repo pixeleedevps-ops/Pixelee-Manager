@@ -45,7 +45,7 @@ async function tryRefresh() {
 }
 
 /** Petición JSON centralizada: token, refresh automático y manejo de errores. */
-export async function api(path, { method = 'GET', body, params, retry = true, signal } = {}) {
+export async function api(path, { method = 'GET', body, rawBody, contentType, extraHeaders, params, retry = true, signal } = {}) {
   let url = apiUrl(path);
   if (params) {
     const qs = new URLSearchParams();
@@ -56,7 +56,10 @@ export async function api(path, { method = 'GET', body, params, retry = true, si
     if (s) url += `?${s}`;
   }
 
-  const headers = { 'Content-Type': 'application/json' };
+  const headers = {
+    ...(contentType ? { 'Content-Type': contentType } : rawBody === undefined ? { 'Content-Type': 'application/json' } : {}),
+    ...(extraHeaders || {}),
+  };
   const token = getToken();
   if (token) headers.Authorization = `Bearer ${token}`;
 
@@ -64,7 +67,7 @@ export async function api(path, { method = 'GET', body, params, retry = true, si
   try {
     res = await fetch(url, {
       method, headers,
-      body: body !== undefined ? JSON.stringify(body) : undefined,
+      body: rawBody !== undefined ? rawBody : body !== undefined ? JSON.stringify(body) : undefined,
       signal,
     });
   } catch (error) {
@@ -80,7 +83,7 @@ export async function api(path, { method = 'GET', body, params, retry = true, si
   }
 
   if (res.status === 401 && retry && !path.startsWith('/auth/')) {
-    if (await tryRefresh()) return api(path, { method, body, params, retry: false, signal });
+    if (await tryRefresh()) return api(path, { method, body, rawBody, contentType, extraHeaders, params, retry: false, signal });
     clearSession();
     if (!path.startsWith('/auth/login')) window.location.href = '/login';
   }
@@ -104,5 +107,6 @@ export async function api(path, { method = 'GET', body, params, retry = true, si
 
 export const get = (path, params, options = {}) => api(path, { params, ...options });
 export const post = (path, body) => api(path, { method: 'POST', body });
+export const postPdf = (path, file, headers = {}) => api(path, { method: 'POST', rawBody: file, contentType: 'application/pdf', extraHeaders: headers });
 export const put = (path, body) => api(path, { method: 'PUT', body });
 export const del = (path) => api(path, { method: 'DELETE' });

@@ -46,6 +46,14 @@ export default function Login() {
       if (cause?.status === 429 && Number.isFinite(cause?.details?.retryAfter)) {
         setRetrySeconds(Math.max(0, cause.details.retryAfter));
         setError('Se alcanzó el máximo de intentos.');
+      } else if (cause?.status >= 500) {
+        setError([
+          cause.message || 'El servicio de acceso no está disponible temporalmente.',
+          cause.code ? `Código: ${cause.code}` : '',
+          cause.requestId ? `Referencia: ${cause.requestId}` : '',
+        ].filter(Boolean).join(' · '));
+        setEmail('');
+        setPassword('');
       } else {
         setError('No se pudo iniciar sesión. Verifica tus datos o inténtalo más tarde.');
         setEmail('');

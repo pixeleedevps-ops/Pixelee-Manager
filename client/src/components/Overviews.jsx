@@ -33,12 +33,18 @@ export function AccountingOverview() {
   return (
     <State loading={loading} error={error} empty={!data}>
       {data && <>
+        <div className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-600">
+          <h2 className="font-semibold text-slate-800">Flujo contable recomendado</h2>
+          <p className="mt-1">1. Revisa lo contratado. 2. Registra la factura emitida. 3. Registra cada recaudo cuando se confirme. 4. Registra cada egreso una sola vez y relaciónalo con un proyecto si corresponde.</p>
+          <p className="mt-1 text-xs text-slate-500">Facturado es una cuenta emitida; recaudado es dinero recibido. Un costo enlazado a un gasto sirve como referencia y no se vuelve a sumar.</p>
+          {data.totals.priorIncome > 0 && <p className="mt-1 text-xs font-medium text-amber-700">El recaudado incluye {fmtMoney(data.totals.priorIncome)} de trabajos anteriores sin cliente ni proyecto; el saldo por cobrar resta únicamente recaudos atribuibles a contratos activos.</p>}
+        </div>
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-          <StatCard icon={CircleDollarSign} label="Valor contratado" value={fmtMoney(data.totals.contracted)} />
+          <StatCard icon={CircleDollarSign} label="Valor contratado" value={fmtMoney(data.totals.contracted)} hint="Acuerdos comerciales vigentes" />
           <StatCard icon={Receipt} label="Facturado (emitido)" value={fmtMoney(data.totals.invoiced)} hint="No es dinero recaudado" tone="blue" />
           <StatCard icon={Wallet} label="Recaudado" value={fmtMoney(data.totals.collected)} hint="Solo pagos confirmados" tone="green" />
           <StatCard icon={TrendingUp} label="Saldo por cobrar" value={fmtMoney(data.totals.balance)} tone="amber" />
-          <StatCard icon={TrendingDown} label="Gastos" value={fmtMoney(data.totals.totalExpenses)} hint={`Normales ${fmtMoney(data.totals.normalExpenses)} · Extras ${fmtMoney(data.totals.extraExpenses)}`} tone="red" />
+          <StatCard icon={TrendingDown} label="Egresos registrados" value={fmtMoney(data.totals.totalExpenses)} hint={`Operativos ${fmtMoney(data.totals.normalExpenses)} · Otros ${fmtMoney(data.totals.extraExpenses)} · Proyectos ${fmtMoney(data.totals.projectCosts)}`} tone="red" />
           <StatCard icon={PiggyBank} label="Bonificaciones" value={fmtMoney(data.totals.bonuses)} hint="Aplicadas" />
           <StatCard icon={TrendingUp} label="Utilidad" value={fmtMoney(data.totals.profit)} tone="green" />
           <StatCard icon={BarChart3} label="Margen" value={`${fmtNum(data.totals.margin, 2)}%`} tone="blue" />
@@ -83,7 +89,7 @@ export function AccountingOverview() {
 
         <p className="text-xs text-slate-400 mt-3">
           Registros: {data.counts.quotes} cotizaciones · {data.counts.invoices} facturas · {data.counts.payments} recaudos · {data.counts.expenses} gastos · {data.counts.bonuses} bonificaciones.
-          Facturación y recaudo se mantienen separados; cada movimiento es individual y trazable.
+          Facturado no equivale a cobrado. Los egresos vinculados a un gasto existente no vuelven a sumarse como costo de proyecto.
         </p>
       </>}
     </State>

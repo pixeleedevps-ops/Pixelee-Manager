@@ -38,10 +38,10 @@ const QUOTE_STATUS = ['borrador', 'enviada', 'aceptada', 'rechazada', 'vencida']
 const INVOICE_STATUS = ['borrador', 'pendiente', 'pagada', 'vencida', 'anulada'];
 const PAYMENT_STATUS = ['pendiente', 'confirmado', 'rechazado', 'reembolsado'];
 const PAYMENT_METHOD = ['transferencia', 'efectivo', 'tarjeta', 'pse', 'consignacion', 'otro'];
-const PAYMENT_TYPE = ['anticipo', 'abono', 'pago_final', 'reembolso', 'otro'];
+const PAYMENT_TYPE = ['anticipo', 'abono', 'pago_final', 'reembolso', 'otro', 'ingreso_anterior'];
 const CONTRACT_STATUS = ['borrador', 'pendiente', 'firmado', 'vencido', 'cancelado'];
 const CAMPAIGN_STATUS = ['planificada', 'activa', 'pausada', 'finalizada'];
-const LEAD_STATUS = ['nuevo', 'contactado', 'calificado', 'propuesta', 'ganado', 'perdido'];
+const LEAD_STATUS = ['nuevo', 'contactado', 'calificado', 'propuesta', 'abierta', 'ganado', 'perdido'];
 const SALES_PHASE = ['prospecto_recibido', 'contacto_calificacion', 'alcance_definido', 'propuesta_aprobada', 'contrato_firmado', 'anticipo_confirmado', 'ganado', 'perdido'];
 const TASK_STATUS = ['pendiente', 'en_proceso', 'en_revision', 'completada', 'bloqueada', 'cancelada'];
 const DELIVERY_STATUS = ['pendiente', 'entregada', 'aprobada', 'rechazada'];
@@ -133,7 +133,7 @@ export const CATALOG = {
     },
   },
   project_costs: {
-    table: 'project_costs', label: 'Costos de proyecto', icon: 'Coins', module: 'Contabilidad',
+    table: 'project_costs', label: 'Costos directos de proyecto', icon: 'Coins', module: 'Contabilidad',
     view: 'accounting.view', manage: 'accounting.manage',
     search: ['description', 'cost_type'], filters: { project_id: 'project_id', cost_type: 'cost_type' },
     order: 'cost_date desc',
@@ -141,6 +141,7 @@ export const CATALOG = {
       project_id: UR('Proyecto'), cost_type: SR('Tipo de costo'), description: SR('Descripción'),
       amount: NR('Monto'), cost_date: D('Fecha'), expense_id: U('Gasto relacionado'),
     },
+    hint: 'Úsalo para detallar costos directos del proyecto. Si enlazas un gasto existente, se trata como referencia y no se suma otra vez a los egresos.',
   },
   project_history: {
     table: 'project_history', label: 'Historial del proyecto', icon: 'History', module: 'Desarrollo',
@@ -256,15 +257,15 @@ export const CATALOG = {
     filters: { client_id: 'client_id', project_id: 'project_id', status: 'status', payment_method: 'payment_method', payment_type: 'payment_type' },
     order: 'payment_date desc, created_at desc', auto: { registered_by: 'user.id' },
     fields: {
-      project_id: UR('Proyecto'), client_id: UR('Cliente'),
+      project_id: U('Proyecto'), client_id: U('Cliente'),
       payment_reference: S('Referencia'), amount: NR('Monto'), payment_date: DR('Fecha del cobro'),
       payment_method: E('Método', PAYMENT_METHOD), payment_type: E('Tipo', PAYMENT_TYPE),
       status: E('Estado', PAYMENT_STATUS), receipt_url: S('Enlace al comprobante'), notes: S('Notas'),
     },
-    hint: 'Solo los recaudos con estado "confirmado" se cuentan como ingresos.',
+    hint: 'Solo los recaudos confirmados se cuentan como ingresos. “Ingreso anterior” permite registrar trabajos previos sin crear ni asignar un cliente o proyecto.',
   },
   expenses: {
-    table: 'expenses', label: 'Gastos', icon: 'TrendingDown', module: 'Contabilidad',
+    table: 'expenses', label: 'Gastos operativos', icon: 'TrendingDown', module: 'Contabilidad',
     view: 'accounting.view', manage: 'accounting.manage',
     search: ['description', 'category', 'supplier'],
     filters: { project_id: 'project_id', category: 'category' }, order: 'expense_date desc, created_at desc',
@@ -274,9 +275,10 @@ export const CATALOG = {
       amount: NR('Monto'), expense_date: DR('Fecha'), supplier: S('Proveedor'),
       payment_method: S('Método de pago'), receipt_url: S('Enlace al comprobante'),
     },
+    hint: 'Registra cada desembolso una sola vez. Si lo vinculas a un proyecto, no vuelvas a registrar el mismo valor como costo directo; enlaza el costo al gasto existente.',
   },
   extra_expenses: {
-    table: 'extra_expenses', label: 'Gastos extras', icon: 'TrendingDown', module: 'Contabilidad',
+    table: 'extra_expenses', label: 'Otros egresos registrados', icon: 'TrendingDown', module: 'Contabilidad',
     view: 'accounting.view', manage: 'accounting.manage',
     search: ['description', 'category'], filters: { project_id: 'project_id', category: 'category' },
     order: 'spent_at desc', auto: { created_by: 'user.id' },
@@ -355,21 +357,22 @@ export const CATALOG = {
     table: 'leads', label: 'Prospectos', icon: 'Target', module: 'Comercial',
     view: 'sales.view', manage: 'sales.manage', deletable: false,
     search: ['company_name', 'contact_name', 'email', 'phone', 'source'],
-    filters: { status: 'status', sales_phase: 'sales_phase', source: 'source', assigned_to: 'assigned_to', converted_client_id: 'converted_client_id' }, order: 'created_at desc',
+    filters: { status: 'status', sales_phase: 'sales_phase', source: 'source', assigned_to: 'assigned_to', converted_client_id: 'converted_client_id', handed_off_at: 'handed_off_at' }, order: 'created_at desc',
     fields: {
-      company_name: S('Empresa'), contact_name: SR('Contacto'), email: S('Correo'), phone: S('Teléfono'),
-      source: S('Origen'), interest: S('Necesidad o interés'),
+      company_name: S('Nombre de la empresa o cliente'), contact_name: SR('Nombre completo del contacto principal'),
+      email: S('Correo electrónico del contacto principal'), phone: S('Teléfono del contacto principal'),
+      source: S('¿Cómo llegó este prospecto?'), interest: S('Servicio solicitado o necesidad del cliente'), project_code: S('ID del proyecto'),
       approximate_budget: N('Presupuesto aproximado'), estimated_timeline: S('Plazo estimado'), decision_maker: S('Persona que decide'),
       status: E('Estado comercial', LEAD_STATUS),
       sales_phase: E('Fase comercial', SALES_PHASE), destination_areas: A('Áreas de entrega', ['Marketing', 'Desarrollo', 'Operaciones']),
       meeting_date: DT('Fecha y hora de reunión'), meeting_summary: S('Resumen de reunión'),
-      agreed_scope: S('Alcance acordado'), accepted_quote_id: U('Cotización aprobada'),
+      agreed_scope: S('Alcance acordado'), accepted_quote_id: U('Cotización aceptada (automática)'),
       contract_amount: N('Valor del contrato'), contract_url: S('Contrato firmado (enlace)'),
       contract_sent_at: DT('Contrato enviado el'), contract_signed_at: DT('Contrato firmado el'),
       deposit_percentage: N('Porcentaje de anticipo'), deposit_received: N('Anticipo recibido'),
       deposit_confirmed_at: DT('Anticipo confirmado el'), deposit_receipt_url: S('Comprobante de anticipo'),
       closed_at: DT('Fecha de cierre'), loss_reason: S('Motivo de pérdida'), handed_off_at: DT('Entregado al área el'),
-      assigned_to: U('Responsable comercial'), converted_client_id: U('Cliente principal'), notes: S('Notas'),
+      assigned_to: U('Comercial responsable'), converted_client_id: U('Cliente principal'), notes: S('Notas del prospecto'),
     },
   },
   follow_ups: {

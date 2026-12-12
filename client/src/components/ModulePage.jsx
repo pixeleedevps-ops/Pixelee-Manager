@@ -129,6 +129,7 @@ export default function ModulePage({ title, description, overview, tabs, default
             allowEdit={current.allowEdit}
             allowDelete={current.allowDelete}
             generateContract={current.generateContract}
+            completeHandoff={current.completeHandoff}
             defaultFilters={{ ...(current.defaultFilters || {}), ...urlFilters }}
             autoCreate={searchParams.get('create') === current.entity}
             onAutoCreateHandled={clearCreateSignal}

@@ -6,7 +6,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const isCommercialRole = (role) => ['direccion', 'gerencia', 'comercial'].includes(role);
 const SALES_PHASES = ['prospecto_recibido', 'contacto_calificacion', 'alcance_definido', 'propuesta_aprobada', 'contrato_firmado', 'anticipo_confirmado', 'ganado', 'perdido'];
-const SALES_STATUS_BY_PHASE = { prospecto_recibido: 'nuevo', contacto_calificacion: 'contactado', alcance_definido: 'calificado', propuesta_aprobada: 'propuesta', contrato_firmado: 'propuesta', anticipo_confirmado: 'propuesta' };
+const SALES_STATUS_BY_PHASE = { prospecto_recibido: 'nuevo', contacto_calificacion: 'contactado', alcance_definido: 'calificado', propuesta_aprobada: 'propuesta', contrato_firmado: 'abierta', anticipo_confirmado: 'ganado' };
 const normalizeDocument = (type, value) => {
   const raw = String(value ?? '').trim().toUpperCase();
   return raw.replace(/[^\p{L}\p{N}]/gu, '');
@@ -16,9 +16,9 @@ const LEAD_EDIT_FIELDS_BY_PHASE = [
   ['company_name', 'contact_name', 'email', 'phone', 'source', 'interest', 'assigned_to', 'notes'],
   ['approximate_budget', 'estimated_timeline', 'decision_maker', 'meeting_date', 'meeting_summary', 'notes'],
   ['notes'],
-  ['destination_areas', 'agreed_scope', 'accepted_quote_id', 'notes'],
-  ['contract_amount', 'contract_url', 'contract_sent_at', 'contract_signed_at', 'notes'],
-  ['status', 'deposit_percentage', 'deposit_received', 'deposit_confirmed_at', 'deposit_receipt_url', 'notes'],
+  ['notes'],
+  ['status', 'loss_reason', 'contract_amount', 'contract_url', 'contract_sent_at', 'contract_signed_at', 'notes'],
+  ['destination_areas', 'agreed_scope', 'deposit_percentage', 'deposit_received', 'deposit_confirmed_at', 'deposit_receipt_url', 'notes'],
 ];
 
 function bad(message, details) {
@@ -185,7 +185,9 @@ export function buildQuery(entity, opts = {}) {
     let value = raw;
     if (raw === 'true') value = true;
     else if (raw === 'false') value = false;
-    if (entity === 'clients' && param === 'service_area') {
+    if (entity === 'leads' && param === 'handed_off_at' && value === '__null__') {
+      where.push(`${dbCol(col)} is null`);
+    } else if (entity === 'clients' && param === 'service_area') {
       const hasAny = `exists (select 1 from public.prospectos l where l.cliente_convertido_id = clientes.id and (l.area_destino is not null or cardinality(l.areas_destino) > 0)) or exists (select 1 from public.servicios_cliente s where s.cliente_id = clientes.id)`;
       if (value === 'Sin asignar') where.push(`not (${hasAny})`);
       else {
@@ -273,6 +275,18 @@ function columnsForInsert(def, data, user) {
   return { cols, values };
 }
 
+async function syncProjectInvoiceStatuses(client, projectId) {
+  if (!projectId) return;
+  await client.query(`update public.facturas f
+    set estado = case
+      when coalesce((select sum(case when p.estado='reembolsado' or p.tipo_pago='reembolso' then -p.valor
+        when p.estado='confirmado' then p.valor else 0 end)
+        from public.pagos p where p.proyecto_id=f.proyecto_id),0) >= f.valor_total then 'pagada'
+      when f.estado='pagada' then 'pendiente'
+      else f.estado end
+    where f.proyecto_id=$1 and f.estado <> 'anulada'`, [projectId]);
+}
+
 export async function create(entity, body, user) {
   const def = getDef(entity);
   if (def.module === 'Comercial' && !isCommercialRole(user?.role)) {
@@ -292,6 +306,18 @@ export async function create(entity, body, user) {
     throw e;
   }
   const data = normalize(entity, body);
+  if (entity === 'leads') data.project_code = `PRJ-${randomUUID().replace(/-/g, '').slice(0, 12).toUpperCase()}`;
+  if (entity === 'quotes' && data.lead_id) {
+    const lead = await get('leads', data.lead_id);
+    if (!lead) { const e = new Error('La oportunidad seleccionada ya no existe.'); e.status = 404; throw e; }
+    if (!lead.converted_client_id) throw bad('La oportunidad no tiene un cliente principal vinculado. Vincula una ficha existente antes de crear la cotización.');
+    if (!lead.project_code) throw bad('La oportunidad no tiene un ID de proyecto asignado.');
+    if (data.client_id && data.client_id !== lead.converted_client_id) throw bad('El prospecto seleccionado no pertenece al cliente elegido. Selecciona un prospecto de ese cliente.');
+    // El cliente y el número se derivan de la oportunidad; no se aceptan valores
+    // alternativos enviados por el formulario para evitar cotizaciones cruzadas.
+    data.client_id = lead.converted_client_id;
+    data.quote_number = lead.project_code;
+  }
   const clientProfile = body?.clientProfile && typeof body.clientProfile === 'object' ? body.clientProfile : {};
   const clientDocumentType = String(clientProfile.document_type ?? '').trim().toUpperCase();
   const profileClientType = String(clientProfile.client_type ?? '').trim().toLowerCase();
@@ -309,7 +335,15 @@ export async function create(entity, body, user) {
     if (data.department === 'Desarrollo' && !data.project_id) throw bad('Los servicios de Desarrollo deben vincularse a un proyecto.');
     if (data.department === 'Marketing' && data.project_id) throw bad('Los servicios de Marketing no requieren proyecto.');
   }
-  if (entity === 'payments' && data.status === 'confirmado') await assertPaymentWithinProjectTotal(data.project_id, data.amount);
+  if (entity === 'payments') {
+    if (data.payment_type === 'ingreso_anterior') {
+      if (data.client_id || data.project_id) throw bad('Un ingreso anterior debe quedar sin cliente ni proyecto.');
+      if (data.status !== 'confirmado') throw bad('Un ingreso anterior debe registrarse como confirmado.');
+    } else {
+      if (!data.client_id || !data.project_id) throw bad('Los recaudos normales requieren cliente y proyecto. Para ingresos de trabajos previos, selecciona “Ingreso anterior”.');
+      if (data.status === 'confirmado') await assertPaymentWithinProjectTotal(data.project_id, data.amount);
+    }
+  }
   const { cols, values } = columnsForInsert(def, data, user);
   if (!cols.length) throw bad('No hay datos para guardar.');
   const placeholders = cols.map((_, i) => `$${i + 1}`).join(', ');
@@ -390,6 +424,14 @@ export async function create(entity, body, user) {
         return { ...linked.rows[0], client_link: { action: clientAction, id: clientId, name: clientName, client_type: clientType } };
       });
     }
+    if (entity === 'payments') {
+      return await withTransaction(async (client) => {
+        const inserted = await client.query(sql, values);
+        const payment = inserted.rows[0];
+        if (payment.status === 'confirmado') await syncProjectInvoiceStatuses(client, payment.project_id);
+        return payment;
+      });
+    }
     return await queryOne(sql, values);
   } catch (e) { throw mapDbError(e); }
 }
@@ -454,8 +496,9 @@ export async function update(entity, id, body, user) {
       const fieldLabel = def.fields[blockedField]?.[1] || blockedField;
       throw bad(`No puedes editar «${fieldLabel}» hasta llegar a la fase correspondiente.`);
     }
-    if (Object.hasOwn(data, 'status') && data.status !== current.status && !['ganado', 'perdido'].includes(data.status)) {
-      throw bad('El estado comercial se actualiza desde la fase del pipeline.');
+    if (Object.hasOwn(data, 'status') && data.status !== current.status
+      && (current.sales_phase !== 'contrato_firmado' || !['abierta', 'ganado', 'perdido'].includes(data.status))) {
+      throw bad('El estado Abierta, Ganado o Perdido se define en la fase 5 · Contrato.');
     }
     if (Array.isArray(data.destination_areas)) {
       data.destination_area = data.destination_areas[0] || null;
@@ -468,42 +511,55 @@ export async function update(entity, id, body, user) {
       if (Math.abs(nextIndex - phaseIndex) !== 1 || nextIndex < 0 || nextIndex > SALES_PHASES.indexOf('anticipo_confirmado')) {
         throw bad('Puedes mover la oportunidad solo una fase a la vez.');
       }
-      if (nextIndex < phaseIndex && (current.handed_off_at || ['ganado', 'perdido'].includes(current.status))) {
-        throw bad('Una oportunidad cerrada o entregada al equipo no se puede devolver de fase.');
+      const returnToContract = current.sales_phase === 'anticipo_confirmado'
+        && data.sales_phase === 'contrato_firmado' && current.status === 'ganado' && !current.handed_off_at;
+      if (nextIndex < phaseIndex && (current.handed_off_at || current.status === 'perdido' || (current.status === 'ganado' && !returnToContract))) {
+        throw bad('Solo puedes devolver de fase 6 a fase 5 antes de entregar el proyecto al área.');
       }
       if (nextIndex > phaseIndex) {
         if (current.sales_phase === 'contacto_calificacion' && (!merged.meeting_date || !merged.meeting_summary || !merged.interest || Number(merged.approximate_budget) <= 0 || !merged.estimated_timeline || !merged.decision_maker)) {
           throw bad('Completa la necesidad, el presupuesto aproximado, el plazo, la persona que decide, la fecha y hora de reunión y su resumen antes de avanzar.');
         }
         if (current.sales_phase === 'alcance_definido') {
-          const quote = await queryOne('select id from public.cotizaciones where prospecto_id=$1 and estado=\'aceptada\' limit 1', [id]);
+          const quote = await queryOne('select id, cliente_id from public.cotizaciones where prospecto_id=$1 and estado=\'aceptada\' order by fecha_actualizacion desc nulls last, fecha_creacion desc limit 1', [id]);
           if (!quote) throw bad('Completa la cotización en Fase 3, envíala y espera su aceptación antes de avanzar a la Fase 4.');
+          if (!merged.converted_client_id || quote.cliente_id !== merged.converted_client_id) {
+            throw bad('La cotización aceptada debe estar vinculada al cliente principal de esta oportunidad.');
+          }
+          data.accepted_quote_id = quote.id;
         }
         if (current.sales_phase === 'propuesta_aprobada') {
-          const areas = merged.destination_areas?.length ? merged.destination_areas : (merged.destination_area ? [merged.destination_area] : []);
-          if (!areas.length || !merged.agreed_scope || !merged.accepted_quote_id) throw bad('Define el área, el alcance acordado y selecciona la cotización aceptada antes de avanzar.');
-          const quote = await queryOne('select id from public.cotizaciones where id=$1 and prospecto_id=$2 and estado=\'aceptada\'', [merged.accepted_quote_id, id]);
-          if (!quote) throw bad('Selecciona una cotización aceptada que pertenezca a esta oportunidad.');
+          if (!merged.converted_client_id) throw bad('La oportunidad necesita un cliente principal para validar la cotización aceptada.');
+          const quote = await queryOne('select id from public.cotizaciones where prospecto_id=$1 and cliente_id=$2 and estado=\'aceptada\' order by fecha_actualizacion desc nulls last, fecha_creacion desc limit 1', [id, merged.converted_client_id]);
+          if (!quote) throw bad('La cotización aceptada debe pertenecer a esta oportunidad y a su cliente principal.');
+          // Usa como fuente de verdad la cotización aceptada, incluso para
+          // oportunidades que llegaron a Fase 4 antes de automatizar el vínculo.
+          data.accepted_quote_id = quote.id;
         }
-        if (current.sales_phase === 'contrato_firmado' && (!merged.contract_url || !merged.contract_sent_at || !merged.contract_signed_at || Number(merged.contract_amount) <= 0)) {
-          throw bad('Registra el enlace del contrato, fecha de envío, firma y valor acordado para pasar a la fase de anticipo.');
+        if (current.sales_phase === 'contrato_firmado' && (merged.status !== 'ganado' || !merged.contract_url || !merged.contract_sent_at || !merged.contract_signed_at || Number(merged.contract_amount) <= 0)) {
+          throw bad('En fase 5 marca la oportunidad como Ganado después de cargar el contrato firmado y registrar las fechas y el valor acordado.');
+        }
+        if (current.sales_phase === 'contrato_firmado') {
+          const signedContract = await queryOne(`select id from public.contratos_generados
+            where prospecto_id=$1 and archivo_firmado is not null order by fecha_creacion desc limit 1`, [id]);
+          if (!signedContract) throw bad('Sube el PDF del contrato firmado antes de pasar a la fase de anticipo.');
         }
       }
-      data.status = SALES_STATUS_BY_PHASE[data.sales_phase] || current.status;
+      data.status = nextIndex < phaseIndex ? current.status : (SALES_STATUS_BY_PHASE[data.sales_phase] || current.status);
     }
-    if (data.status === 'ganado') {
-      if (merged.sales_phase !== 'anticipo_confirmado' || !(merged.destination_areas?.length || merged.destination_area) || !merged.agreed_scope || !merged.contract_signed_at || !merged.deposit_confirmed_at) {
-        throw bad('Para cerrar como Ganado, completa las seis fases, firma el contrato y confirma el anticipo.');
+    if (Object.hasOwn(data, 'status') && data.status === 'ganado') {
+      if (merged.sales_phase !== 'contrato_firmado' || !merged.converted_client_id || !merged.contract_url || !merged.contract_sent_at || !merged.contract_signed_at || Number(merged.contract_amount) <= 0) {
+        throw bad('Para marcar Ganado en fase 5, vincula el cliente y registra el contrato firmado, las fechas y el valor acordado.');
       }
-      const requiredDeposit = Number(merged.contract_amount) * Number(merged.deposit_percentage || 50) / 100;
-      if (!merged.deposit_receipt_url || Number(merged.deposit_received) < requiredDeposit) {
-        throw bad(`Adjunta el comprobante y confirma el anticipo mínimo de ${requiredDeposit.toFixed(0)} antes de entregar al área.`);
-      }
-      data.sales_phase = 'anticipo_confirmado'; data.closed_at = new Date().toISOString();
+      const signedContract = await queryOne(`select id from public.contratos_generados where prospecto_id=$1 and archivo_firmado is not null limit 1`, [id]);
+      if (!signedContract) throw bad('Carga el PDF firmado del cliente antes de marcar la oportunidad como Ganado.');
+      if (current.status !== 'ganado') data.closed_at = new Date().toISOString();
     }
-    if (data.status === 'perdido') {
+    if (Object.hasOwn(data, 'status') && data.status === 'abierta') data.closed_at = null;
+    if (Object.hasOwn(data, 'status') && data.status === 'perdido') {
+      if (merged.sales_phase !== 'contrato_firmado') throw bad('La oportunidad solo se puede cerrar como Perdido en la fase 5 · Contrato.');
       if (!merged.loss_reason) throw bad('Indica el motivo de pérdida antes de cerrar la oportunidad.');
-      data.sales_phase = 'perdido'; data.closed_at = new Date().toISOString();
+      data.closed_at = new Date().toISOString();
     }
   }
   if (entity === 'client_service_engagements') {
@@ -514,15 +570,25 @@ export async function update(entity, id, body, user) {
     if (department === 'Desarrollo' && !projectId) throw bad('Los servicios de Desarrollo deben vincularse a un proyecto.');
     if (department === 'Marketing' && projectId) throw bad('Los servicios de Marketing no requieren proyecto.');
   }
-  if (entity === 'payments' && ('amount' in data || 'project_id' in data || 'status' in data)) {
+  if (entity === 'payments' && ('amount' in data || 'project_id' in data || 'status' in data || 'payment_type' in data || 'client_id' in data)) {
     const existing = await get(entity, id);
     if (!existing) {
       const e = new Error('Registro no encontrado.');
       e.status = 404;
       throw e;
     }
-    if ((data.status ?? existing.status) === 'confirmado') {
-      await assertPaymentWithinProjectTotal(data.project_id || existing.project_id, data.amount ?? existing.amount, id);
+    const paymentType = data.payment_type ?? existing.payment_type;
+    const clientId = Object.hasOwn(data, 'client_id') ? data.client_id : existing.client_id;
+    const projectId = Object.hasOwn(data, 'project_id') ? data.project_id : existing.project_id;
+    const paymentStatus = data.status ?? existing.status;
+    if (paymentType === 'ingreso_anterior') {
+      if (clientId || projectId) throw bad('Un ingreso anterior debe quedar sin cliente ni proyecto.');
+      if (paymentStatus !== 'confirmado') throw bad('Un ingreso anterior debe permanecer confirmado.');
+    } else {
+      if (!clientId || !projectId) throw bad('Los recaudos normales requieren cliente y proyecto.');
+      if (paymentStatus === 'confirmado') {
+        await assertPaymentWithinProjectTotal(projectId, data.amount ?? existing.amount, id);
+      }
     }
   }
   const cols = Object.keys(data);
@@ -550,36 +616,15 @@ export async function update(entity, id, body, user) {
         return updated.rows[0];
       });
     }
-    if (entity === 'leads' && data.status === 'ganado') {
+    if (entity === 'payments') {
       return await withTransaction(async (client) => {
-        const updated = await client.query(`${sql}`, [...values, id]);
-        let row = updated.rows[0];
-        if (!row) { const e = new Error('Registro no encontrado.'); e.status = 404; throw e; }
-        if (row.handed_off_at) return row;
-        let clientId = row.converted_client_id;
-        if (!clientId) {
-          throw bad('Esta oportunidad no tiene cliente principal vinculado. Vincúlala por NIT antes de cerrarla como Ganada.');
-        }
-        await client.query(`update public.clientes set estado='activo' where id=$1`, [clientId]);
-        await syncLeadContact(client, row, clientId);
-        const areas = row.destination_areas?.length ? row.destination_areas : [row.destination_area].filter(Boolean);
-        let projectId = null;
-        if (areas.includes('Desarrollo')) {
-          const createdProject = await client.query(`insert into public.proyectos
-            (codigo_proyecto,cliente_id,nombre_proyecto,tipo_proyecto,descripcion,estado,prioridad,fecha_contrato,valor_total,moneda,creado_por)
-            values ($1,$2,$3,'otro',$4,'pendiente','media',current_date,$5,'COP',$6) returning id`,
-          [`PRY-${randomUUID().slice(0, 8).toUpperCase()}`, clientId, row.interest || 'Proyecto nuevo', row.agreed_scope, row.contract_amount, user?.id || null]);
-          projectId = createdProject.rows[0].id;
-        }
-        for (const department of areas) {
-          await client.query(`insert into public.servicios_cliente
-            (cliente_id,prospecto_id,nombre_servicio,area,alcance,proyecto_id,estado,responsable_id,creado_por)
-            values ($1,$2,$3,$4,$5,$6,'pendiente',$7,$8)`,
-          [clientId, id, row.interest || 'Servicio contratado', department, row.agreed_scope, department === 'Desarrollo' ? projectId : null, row.assigned_to, user?.id || null]);
-        }
-        const final = await client.query(`update public.prospectos set cliente_convertido_id=$1, entregado_at=now()
-          where id=$2 returning ${selectColumns(entity)}`, [clientId, id]);
-        return final.rows[0];
+        const previous = await client.query('select proyecto_id from public.pagos where id=$1 for update', [id]);
+        if (!previous.rows[0]) { const e = new Error('Registro no encontrado.'); e.status = 404; throw e; }
+        const updated = await client.query(sql, [...values, id]);
+        const payment = updated.rows[0];
+        await syncProjectInvoiceStatuses(client, previous.rows[0].proyecto_id);
+        if (payment.proyecto_id !== previous.rows[0].proyecto_id) await syncProjectInvoiceStatuses(client, payment.proyecto_id);
+        return payment;
       });
     }
     if (entity === 'leads') {
@@ -599,6 +644,76 @@ export async function update(entity, id, body, user) {
     }
     return row;
   } catch (e) { throw mapDbError(e); }
+}
+
+export async function completeLeadHandoff(id, user) {
+  if (!UUID_RE.test(String(id))) throw bad('Identificador de oportunidad no válido.');
+  if (!isCommercialRole(user?.role)) {
+    const error = new Error('Solo Comercial y Gerencia pueden finalizar la entrega de una oportunidad.');
+    error.status = 403;
+    throw error;
+  }
+  try {
+    return await withTransaction(async (client) => {
+      const result = await client.query(`select id, cliente_convertido_id, nombre_empresa, nombre_contacto,
+          correo_electronico, telefono, servicio_interes, codigo_proyecto, valor_contrato,
+          anticipo_porcentaje, anticipo_recibido, anticipo_confirmado_at, comprobante_anticipo_url,
+          areas_destino, area_destino, alcance_acordado, asignado_a, fase_comercial, estado, entregado_at
+        from public.prospectos where id=$1 for update`, [id]);
+      const row = result.rows[0];
+      if (!row) { const error = new Error('Oportunidad no encontrada.'); error.status = 404; throw error; }
+      if (row.entregado_at) return { id: row.id, handed_off_at: row.entregado_at, already_completed: true };
+      if (row.fase_comercial !== 'anticipo_confirmado' || row.estado !== 'ganado') throw bad('La entrega solo está disponible en fase 6 para una oportunidad Ganada en fase 5.');
+      if (!row.cliente_convertido_id || !row.codigo_proyecto) throw bad('La oportunidad necesita cliente principal e ID de proyecto antes de entregarse.');
+      if (Number(row.valor_contrato || 0) <= 0) throw bad('Registra el valor total del contrato antes de finalizar la entrega.');
+      if (!row.anticipo_confirmado_at || !row.comprobante_anticipo_url) throw bad('Registra la fecha y el comprobante del anticipo antes de entregar.');
+      const signed = await client.query(`select id from public.contratos_generados where prospecto_id=$1 and archivo_firmado is not null order by fecha_creacion desc limit 1`, [id]);
+      if (!signed.rowCount) throw bad('Carga el contrato firmado en fase 5 antes de entregar el proyecto.');
+      const areas = row.areas_destino?.length ? row.areas_destino : [row.area_destino].filter(Boolean);
+      if (!areas.length || !row.alcance_acordado) throw bad('Selecciona al menos un área y define el alcance en fase 6.');
+      const required = Number(row.valor_contrato || 0) * Number(row.anticipo_porcentaje || 50) / 100;
+      if (Number(row.anticipo_recibido || 0) < required) throw bad(`El anticipo registrado debe ser al menos ${required.toFixed(0)} antes de entregar.`);
+      if (Number(row.anticipo_recibido || 0) > Number(row.valor_contrato || 0)) throw bad('El valor recibido no puede superar el valor total del contrato.');
+
+      const clientRow = await client.query(`select id, nombre_empresa, tipo_cliente from public.clientes where id=$1`, [row.cliente_convertido_id]);
+      if (!clientRow.rowCount) throw bad('El cliente vinculado ya no existe.');
+      await client.query(`update public.clientes set estado='activo' where id=$1`, [row.cliente_convertido_id]);
+      await syncLeadContact(client, { contact_name: row.nombre_contacto, email: row.correo_electronico, phone: row.telefono }, row.cliente_convertido_id);
+
+      const projectResult = await client.query(`insert into public.proyectos
+          (codigo_proyecto, prospecto_id, cliente_id, nombre_proyecto, tipo_proyecto, descripcion, estado, prioridad, fecha_contrato, valor_total, moneda, creado_por)
+        values ($1,$2,$3,$4,'otro',$5,'en_proceso','media',current_date,$6,'COP',$7)
+        returning id`,
+      [row.codigo_proyecto, id, row.cliente_convertido_id, row.servicio_interes || row.nombre_empresa || 'Proyecto', row.alcance_acordado, row.valor_contrato, user?.id || null]);
+      const projectId = projectResult.rows[0].id;
+      const contractAmount = Number(row.valor_contrato);
+      const receivedAmount = Number(row.anticipo_recibido);
+      const invoiceNumber = `FAC-${row.codigo_proyecto}`;
+      const paymentReference = `AUTO-HANDOFF-${row.codigo_proyecto}`;
+      await client.query(`insert into public.facturas
+          (cliente_id, proyecto_id, numero_factura, fecha_emision, subtotal, valor_impuestos, valor_total, estado)
+        values ($1,$2,$3,current_date,$4,0,$4,$5)`,
+      [row.cliente_convertido_id, projectId, invoiceNumber, contractAmount, receivedAmount >= contractAmount ? 'pagada' : 'pendiente']);
+      await client.query(`insert into public.pagos
+          (proyecto_id, cliente_id, referencia_pago, valor, fecha_pago, tipo_pago, estado, url_comprobante, observaciones, registrado_por)
+        values ($1,$2,$3,$4,$5::timestamptz::date,$6,'confirmado',$7,$8,$9)`,
+      [projectId, row.cliente_convertido_id, paymentReference, receivedAmount, row.anticipo_confirmado_at,
+        receivedAmount >= contractAmount ? 'pago_final' : 'anticipo', row.comprobante_anticipo_url,
+        receivedAmount >= contractAmount
+          ? `Pago del 100% registrado automáticamente al finalizar la fase 6 (${row.codigo_proyecto}).`
+          : `Anticipo de ${((receivedAmount / contractAmount) * 100).toFixed(2)}% registrado automáticamente; factura pendiente por el saldo (${row.codigo_proyecto}).`,
+        user?.id || null]);
+      for (const area of [...new Set(areas)]) {
+        await client.query(`insert into public.servicios_cliente
+            (cliente_id, prospecto_id, nombre_servicio, area, alcance, proyecto_id, estado, responsable_id, creado_por)
+          select $1,$2,$3,$4,$5,$6,'pendiente',null,$7
+          where not exists (select 1 from public.servicios_cliente where prospecto_id=$2 and area=$4)`,
+        [row.cliente_convertido_id, id, row.servicio_interes || 'Servicio contratado', area, row.alcance_acordado, projectId, user?.id || null]);
+      }
+      const handed = await client.query(`update public.prospectos set entregado_at=now() where id=$1 returning entregado_at`, [id]);
+      return { id, project_id: projectId, project_code: row.codigo_proyecto, handed_off_at: handed.rows[0].entregado_at, already_completed: false };
+    });
+  } catch (error) { throw mapDbError(error); }
 }
 
 async function assertPaymentWithinProjectTotal(projectId, amount, excludePaymentId = null) {

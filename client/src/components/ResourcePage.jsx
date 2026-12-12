@@ -26,10 +26,20 @@ const LEAD_PHASE_FIELDS = [
   ['company_name', 'contact_name', 'email', 'phone', 'source', 'interest', 'assigned_to', 'notes'],
   ['approximate_budget', 'estimated_timeline', 'decision_maker', 'meeting_date', 'meeting_summary', 'notes'],
   ['notes'],
-  ['destination_areas', 'agreed_scope', 'accepted_quote_id', 'notes'],
-  ['contract_amount', 'contract_url', 'contract_sent_at', 'contract_signed_at', 'notes'],
-  ['status', 'deposit_percentage', 'deposit_received', 'deposit_confirmed_at', 'deposit_receipt_url', 'notes'],
+  ['notes'],
+  ['status', 'loss_reason', 'contract_amount', 'contract_url', 'contract_sent_at', 'contract_signed_at', 'notes'],
+  ['destination_areas', 'agreed_scope', 'deposit_percentage', 'deposit_received', 'deposit_confirmed_at', 'deposit_receipt_url', 'notes'],
 ];
+const LEAD_PHASE_ONE_LABELS = {
+  company_name: 'Nombre de la empresa o cliente',
+  contact_name: 'Nombre completo del contacto principal',
+  email: 'Correo electrónico del contacto principal',
+  phone: 'Teléfono del contacto principal',
+  source: '¿Cómo llegó este prospecto?',
+  interest: 'Servicio solicitado o necesidad del cliente',
+  assigned_to: 'Comercial responsable',
+  notes: 'Notas del prospecto',
+};
 const LEAD_SOURCE_OPTIONS = ['Referido', 'Formulario web', 'Instagram', 'Evento', 'Otro'];
 const IDENTIFICATION_DOCUMENT_TYPES = [
   ['RC', 'Registro civil de nacimiento (RC)'],
@@ -49,6 +59,9 @@ const FILE_DOCUMENT_TYPES = [
   'Contrato', 'Cotización o propuesta', 'Factura', 'Comprobante de pago',
   'Acta', 'Brief o alcance', 'Informe', 'Diseño o entregable', 'Otro',
 ];
+const todayInBogota = () => new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'America/Bogota', year: 'numeric', month: '2-digit', day: '2-digit',
+}).format(new Date());
 
 function editableLeadFieldsThrough(phase) {
   const phaseIndex = Math.max(0, COMMERCIAL_PHASES.indexOf(phase || COMMERCIAL_PHASES[0]));
@@ -75,6 +88,19 @@ export function renderValue(field, value, fieldDef, options = {}, opts = {}) {
     return <span className="tabular-nums">{fmtNum(value, 2)}</span>;
   }
   if (/(_url|^site_url|^file_url|^quote_url|^invoice_url|^contract_url|^receipt_url|^delivery_url|^panel_url|^admin_url)/.test(field)) {
+    const signedContract = field === 'contract_url' && String(value).match(/^\/api\/contracts\/pauta-redes\/([0-9a-f-]{36})\/signed$/i);
+    if (signedContract) return <button type="button" onClick={async () => {
+      const popup = window.open('about:blank', '_blank');
+      try {
+        const links = await get(`/contracts/pauta-redes/${signedContract[1]}/links`);
+        if (!links.signedPdfUrl) throw new Error('No se ha cargado el contrato firmado.');
+        if (popup) popup.location = links.signedPdfUrl;
+        else window.location.assign(links.signedPdfUrl);
+      } catch (error) {
+        popup?.close();
+        window.alert(error.message || 'No se pudo abrir el contrato firmado.');
+      }
+    }} className="inline-flex items-center gap-1 text-[#5170ff] hover:underline">Ver contrato firmado <ExternalLink size={12} /></button>;
     return (
       <a href={String(value)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-[#5170ff] hover:underline">
         Ver enlace <ExternalLink size={12} />
@@ -138,11 +164,82 @@ export function RelatedTable({ name, rows, schema, options, filters = {} }) {
 }
 
 /* ─── Control de formulario generado desde el tipo real ───────────────────── */
-function FormField({ name, def, value, onChange, options, entity }) {
+function FormField({ name, def, value, onChange, options, entity, expenseCategory, paymentType, readOnly = false, placeholder }) {
   const type = def.type.replace('!', '');
   const common = { value: value ?? '', onChange: (e) => onChange(name, e.target.value) };
   const opts = options[name] || [];
+  const expenseProjectAutocomplete = entity === 'expenses' && name === 'project_id' && expenseCategory === 'Gastos de proyecto';
+  const categoryAutocomplete = entity === 'extra_expenses' && name === 'category'
+    || entity === 'project_costs' && name === 'cost_type';
+  const [categorySuggestions, setCategorySuggestions] = useState([]);
+  const [projectQuery, setProjectQuery] = useState('');
+  const [projectSuggestions, setProjectSuggestions] = useState([]);
+  const [selectedProject, setSelectedProject] = useState(null);
+  const [staffQuery, setStaffQuery] = useState('');
+  const [staffSuggestions, setStaffSuggestions] = useState([]);
+  const [selectedStaff, setSelectedStaff] = useState(null);
+  const [staffSearchError, setStaffSearchError] = useState('');
+  const [staffSearching, setStaffSearching] = useState(false);
+  useEffect(() => {
+    if (!expenseProjectAutocomplete) return;
+    if (!value) { setSelectedProject(null); return; }
+    if (selectedProject?.id === value) return;
+    const selected = opts.find((option) => option.id === value);
+    if (selected) setSelectedProject(selected);
+  }, [expenseProjectAutocomplete, value, opts, selectedProject]);
+  useEffect(() => {
+    const term = String(projectQuery || '').trim();
+    if (!expenseProjectAutocomplete || term.length < 2) { setProjectSuggestions([]); return undefined; }
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      try {
+        const result = await get('/accounting/expense-projects', { q: term });
+        if (!cancelled) setProjectSuggestions(result.items || []);
+      } catch { if (!cancelled) setProjectSuggestions([]); }
+    }, 220);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [expenseProjectAutocomplete, projectQuery]);
+  useEffect(() => {
+    const term = String(staffQuery || '').trim();
+    if (entity !== 'expenses' || name !== 'supplier' || expenseCategory !== 'Nómina' || term.length < 2) {
+      setStaffSuggestions([]);
+      setStaffSearchError('');
+      setStaffSearching(false);
+      if (entity === 'expenses' && name === 'supplier' && expenseCategory !== 'Nómina') {
+        setStaffQuery('');
+        setSelectedStaff(null);
+      }
+      return undefined;
+    }
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      setStaffSearching(true);
+      setStaffSearchError('');
+      try {
+        const result = await get('/accounting/payroll-employees', { q: term });
+        if (!cancelled) setStaffSuggestions(result.items || []);
+      } catch (error) {
+        if (!cancelled) { setStaffSuggestions([]); setStaffSearchError(error.message || 'Error consultando el equipo.'); }
+      } finally {
+        if (!cancelled) setStaffSearching(false);
+      }
+    }, 220);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [entity, name, expenseCategory, staffQuery]);
+  useEffect(() => {
+    const term = String(value || '').trim();
+    if (!categoryAutocomplete || term.length < 2) { setCategorySuggestions([]); return undefined; }
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      try {
+        const result = await get('/accounting/expense-categories', { q: term });
+        if (!cancelled) setCategorySuggestions(result.items || []);
+      } catch { if (!cancelled) setCategorySuggestions([]); }
+    }, 220);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [categoryAutocomplete, value]);
   const fieldHelp = {
+    project_code: 'ID asignado automáticamente al crear la oportunidad. Se mantiene igual en el proyecto y en la carpeta del contrato firmado.',
     code: 'Código interno para identificar el registro. Ejemplo: CLI-001 o PRY-2026-014.',
     company_name: 'Nombre legal de la empresa o nombre completo si es persona natural. Ejemplo: Pixelée S.A.S.',
     client_type: 'Elige Persona para una persona natural o Empresa para una organización.',
@@ -179,7 +276,7 @@ function FormField({ name, def, value, onChange, options, entity }) {
     meeting_date: 'Fecha y hora acordadas para la reunión comercial. Ejemplo: selecciona el día y la hora confirmados con el contacto.',
     meeting_summary: 'Resume la necesidad, los acuerdos y los próximos pasos de la reunión. Ejemplo: “Requiere tienda en línea; enviamos alcance el jueves y revisamos presupuesto el viernes”.',
     agreed_scope: 'Describe exactamente qué se vendió y qué resultado se entregará. Evita frases generales; incluye servicios, alcance y límites acordados.',
-    accepted_quote_id: 'Selecciona la cotización de este prospecto que el cliente aceptó. La fase no avanzará si está en borrador o pertenece a otra oportunidad.',
+    accepted_quote_id: 'Se vincula automáticamente con la cotización aceptada de esta oportunidad y su cliente principal.',
     contract_amount: 'Único valor del proyecto, en COP. Lo registra Comercial una vez; al ganar la oportunidad se copia automáticamente al proyecto y a los reportes. Las demás áreas solo pueden consultarlo.',
     contract_url: 'Enlace seguro al contrato firmado, por ejemplo un archivo de Drive con acceso para el equipo. No incluyas contraseñas en el enlace.',
     contract_sent_at: 'Fecha y hora en que se envió el contrato al cliente.',
@@ -195,6 +292,7 @@ function FormField({ name, def, value, onChange, options, entity }) {
     assigned_to: 'Persona del equipo responsable de atender este registro o realizar el siguiente paso.',
     project_id: 'Proyecto que ejecutará el equipo de Desarrollo. Es obligatorio para Desarrollo; los servicios de Marketing y Operaciones no necesitan proyecto.',
     converted_client_id: 'Cliente creado a partir de este prospecto. Selecciónalo cuando la oportunidad se convierta.',
+    lead_id: 'Prospecto comercial del cliente. Al seleccionar un cliente, aquí solo aparecerán sus oportunidades.',
     follow_up_date: 'Día y hora del próximo contacto o de la actividad de seguimiento.',
     description: 'Describe qué se hizo o qué debe hacerse. Ejemplo: llamar para revisar la propuesta enviada.',
     result: 'Resumen del resultado del contacto. Ejemplo: pidió una cotización y espera respuesta el viernes.',
@@ -215,6 +313,14 @@ function FormField({ name, def, value, onChange, options, entity }) {
     rating: 'Calificación entre 1 y 5, donde 1 es muy baja y 5 es excelente.',
     priority: 'Nivel de urgencia para organizar el trabajo: baja, media, alta o urgente.',
   };
+  if (readOnly && type === 'u') {
+    const selectedOption = opts.find((option) => option.id === value);
+    return <Field label={def.label} help={fieldHelp[name]}>
+      <Input value={selectedOption?.label || (value ? 'Cliente principal vinculado' : '')} readOnly disabled placeholder="Sin cliente vinculado"
+        className="!bg-slate-100 !text-slate-500 disabled:cursor-not-allowed" />
+    </Field>;
+  }
+  if (readOnly) return <Field label={def.label} help={fieldHelp[name]}><Input value={value || ''} readOnly disabled placeholder={placeholder || 'Se asigna automáticamente al guardar'} /></Field>;
   const help = fieldHelp[name] || (type.startsWith('e:')
     ? `Selecciona una de las opciones disponibles para “${def.label}”.`
     : type === 'u'
@@ -230,6 +336,60 @@ function FormField({ name, def, value, onChange, options, entity }) {
               : /description|notes|comments|reason|objective|interest|result/i.test(name)
                 ? `Resume la información de “${def.label}” con contexto suficiente para que otra persona del equipo pueda entenderla. Ejemplo: qué pasó, qué se necesita y cuál es el siguiente paso.`
                 : `Escribe ${String(def.label).toLowerCase()} de forma clara y específica. Ejemplo: usa un nombre o dato que el equipo pueda reconocer y buscar después.`);
+
+  if (entity === 'payments' && paymentType === 'ingreso_anterior' && name === 'payment_date') {
+    return <Field label="Fecha de registro" required={def.required} help="Se registra con la fecha de hoy; el ingreso corresponde a trabajos anteriores."><Input type="date" value={value || ''} readOnly disabled /></Field>;
+  }
+
+  if (entity === 'expenses' && name === 'category') {
+    const categories = ['Gastos de proyecto', 'Nómina', 'Software', 'Publicidad', 'Servicios profesionales', 'Gastos administrativos', 'Otro'];
+    return <Field label="Categoría del gasto" required={def.required} help="Elige el tipo de gasto. Si es un gasto de proyecto, podrás vincularlo al proyecto correspondiente.">
+      <Select value={value || ''} onChange={(e) => onChange(name, e.target.value)}>
+        <option value="">— Seleccionar categoría —</option>
+        {value && !categories.includes(value) && <option value={value}>{value} (categoría anterior)</option>}
+        {categories.map((category) => <option key={category} value={category}>{category}</option>)}
+      </Select>
+    </Field>;
+  }
+
+  if (expenseProjectAutocomplete) {
+    return <Field label="Proyecto" required help="Busca por nombre del proyecto o del cliente y selecciona el resultado para vincular el gasto.">
+      <div className="relative">
+        <Input type="text" autoComplete="off" value={selectedProject?.label || projectQuery}
+          placeholder="Escribe el nombre del proyecto o cliente"
+          onChange={(e) => { setSelectedProject(null); setProjectQuery(e.target.value); onChange(name, ''); }} />
+        {projectSuggestions.length > 0 && !selectedProject && <div className="absolute z-20 mt-1 max-h-52 w-full overflow-auto rounded-lg border border-slate-600 bg-[#171a15] shadow-xl" role="listbox" aria-label="Proyectos coincidentes">
+          {projectSuggestions.map((project) => <button type="button" key={project.id}
+            onClick={() => { setSelectedProject(project); setProjectQuery(''); setProjectSuggestions([]); onChange(name, project.id); }}
+            className="block w-full border-b border-white/5 px-3 py-2 text-left last:border-0 hover:bg-white/5">
+            <span className="block text-sm font-medium text-white">{project.projectName}</span>
+            {project.clientName && <span className="text-xs text-slate-400">{project.clientName}</span>}
+          </button>)}
+        </div>}
+      </div>
+    </Field>;
+  }
+
+  if (entity === 'expenses' && name === 'supplier' && expenseCategory === 'Nómina') {
+    return <Field label="Empleado" required help="Busca y selecciona a una persona activa del equipo PIXELÉE. Los clientes no aparecen en esta lista.">
+      <div className="relative">
+        <Input type="text" autoComplete="off" value={selectedStaff?.fullName || staffQuery || value || ''}
+          placeholder="Escribe el nombre de la persona"
+          onChange={(e) => { setSelectedStaff(null); setStaffQuery(e.target.value); onChange(name, ''); }} />
+        {staffSuggestions.length > 0 && !selectedStaff && <div className="absolute z-20 mt-1 max-h-52 w-full overflow-auto rounded-lg border border-slate-600 bg-[#171a15] shadow-xl" role="listbox" aria-label="Empleados coincidentes">
+          {staffSuggestions.map((staff) => <button type="button" key={staff.id}
+            onClick={() => { setSelectedStaff(staff); setStaffQuery(''); setStaffSuggestions([]); onChange(name, staff.fullName); }}
+            className="block w-full border-b border-white/5 px-3 py-2 text-left last:border-0 hover:bg-white/5">
+            <span className="block text-sm font-medium text-white">{staff.fullName}</span>
+            <span className="text-xs text-slate-400">{staff.role}</span>
+          </button>)}
+        </div>}
+        {staffSearching && <p className="mt-1 text-xs text-slate-400">Buscando en el equipo…</p>}
+        {!staffSearching && staffSearchError && <p role="alert" className="mt-1 text-xs text-red-300">No se pudo consultar el equipo: {staffSearchError}</p>}
+        {!staffSearching && !staffSearchError && staffQuery.trim().length >= 2 && staffSuggestions.length === 0 && <p className="mt-1 text-xs text-slate-400">No se encontraron personas activas del equipo con ese nombre.</p>}
+      </div>
+    </Field>;
+  }
 
   if (name === 'document_type' && entity === 'clients') {
     const knownType = IDENTIFICATION_DOCUMENT_TYPES.some(([code]) => code === value);
@@ -304,6 +464,8 @@ function FormField({ name, def, value, onChange, options, entity }) {
       <Field label={def.label} required={def.required} help={help}
         hint={opts.length ? undefined : name === 'accepted_quote_id'
           ? 'No hay cotizaciones aceptadas para este prospecto. En Fase 3 crea o edita su cotización y actualiza su estado cuando el cliente la apruebe.'
+          : entity === 'quotes' && name === 'lead_id'
+            ? 'Elige un cliente para ver únicamente sus prospectos vinculados.'
           : 'No hay registros relacionados todavía. Créalos primero en su módulo.'}>
         <Select {...common}>
           <option value="">— Seleccionar —</option>
@@ -328,6 +490,13 @@ function FormField({ name, def, value, onChange, options, entity }) {
   if (type === 'n' || type === 'i') {
     return <Field label={def.label} required={def.required} help={help}><Input type="number" step={type === 'i' ? '1' : '0.01'} {...common} /></Field>;
   }
+  if (categoryAutocomplete) {
+    const listId = `category-suggestions-${entity}-${name}`;
+    return <Field label={def.label} required={def.required} help="Escribe una categoría para ver coincidencias usadas anteriormente; también puedes registrar una nueva.">
+      <Input type="text" list={listId} autoComplete="off" placeholder="Ej.: Nómina, software, publicidad" {...common} />
+      <datalist id={listId}>{categorySuggestions.map((category) => <option key={category} value={category} />)}</datalist>
+    </Field>;
+  }
   if (/_url$/.test(name)) return <Field label={def.label} required={def.required} help={help}><Input type="url" placeholder="https://drive.google.com/…" {...common} /></Field>;
   if (/notes|description|summary|scope/i.test(name)) return <Field label={def.label} required={def.required} help={help}><Textarea rows={3} {...common} /></Field>;
   return <Field label={def.label} required={def.required} help={help}><Input type="text" {...common} /></Field>;
@@ -337,7 +506,7 @@ function FormField({ name, def, value, onChange, options, entity }) {
 export default function ResourcePage({
   entity, title, description, compact = false,
   defaultFilters = {}, onChanged, onFiltersCleared, display = 'table', summaryFields = [], autoCreate = false, onAutoCreateHandled,
-  visibleFields, allowCreate, allowEdit, allowDelete, hideFilters = false, generateContract = false,
+  visibleFields, allowCreate, allowEdit, allowDelete, hideFilters = false, generateContract = false, completeHandoff = false,
 }) {
   const { schema, schemaLoading, options, reloadOptions, can, user } = useAuth();
   const def = useMemo(
@@ -370,6 +539,34 @@ export default function ResourcePage({
   const [detail, setDetail] = useState(null);
   const [confirm, setConfirm] = useState(null);
   const [contractOpportunity, setContractOpportunity] = useState(null);
+  const [handoffing, setHandoffing] = useState(false);
+  const [quoteLeadOptions, setQuoteLeadOptions] = useState([]);
+  const [quoteLeadOptionsClientId, setQuoteLeadOptionsClientId] = useState('');
+
+  useEffect(() => {
+    if (entity !== 'quotes' || form?.mode !== 'create' || !formValues.client_id) {
+      setQuoteLeadOptions([]);
+      setQuoteLeadOptionsClientId('');
+      return undefined;
+    }
+    let cancelled = false;
+    setQuoteLeadOptions([]);
+    setQuoteLeadOptionsClientId('');
+    get('/options', { keys: 'lead_id', client_id: formValues.client_id })
+      .then((result) => {
+        if (!cancelled) {
+          setQuoteLeadOptions(result.options?.lead_id || []);
+          setQuoteLeadOptionsClientId(formValues.client_id);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setQuoteLeadOptions([]);
+          setQuoteLeadOptionsClientId(formValues.client_id);
+        }
+      });
+    return () => { cancelled = true; };
+  }, [entity, form?.mode, formValues.client_id]);
 
   useEffect(() => {
     if (entity !== 'leads' || form?.mode !== 'create') { setIdentityMatches([]); return undefined; }
@@ -422,7 +619,7 @@ export default function ResourcePage({
   ];
   const openCreate = async () => {
     if (!def) return;
-    await reloadOptions(optionKeys);
+    await reloadOptions(entity === 'quotes' ? optionKeys.filter((key) => key !== 'lead_id') : optionKeys);
     const initial = {};
     for (const [k, f] of Object.entries(def.fields)) {
       initial[k] = f.type.replace('!', '') === 'b' ? false : '';
@@ -502,6 +699,27 @@ export default function ResourcePage({
 
   const save = async (e) => {
     e.preventDefault();
+    if (entity === 'payments' && formValues.payment_type === 'ingreso_anterior') {
+      if (!Number(formValues.amount) || !formValues.payment_date) {
+        setFormError('Ingresa el monto y la fecha de registro del ingreso anterior.');
+        return;
+      }
+    } else if (entity === 'payments' && (!formValues.client_id || !formValues.project_id)) {
+      setFormError('Los recaudos normales requieren cliente y proyecto. Para ingresos de trabajos previos, selecciona “Ingreso anterior”.');
+      return;
+    }
+    if (entity === 'expenses' && !String(formValues.category || '').trim()) {
+      setFormError('Selecciona una categoría para el gasto.');
+      return;
+    }
+    if (entity === 'expenses' && formValues.category === 'Gastos de proyecto' && !formValues.project_id) {
+      setFormError('Busca y selecciona el proyecto al que corresponde este gasto.');
+      return;
+    }
+    if (entity === 'expenses' && formValues.category === 'Nómina' && !String(formValues.supplier || '').trim()) {
+      setFormError('Indica el empleado o beneficiario que recibió el pago de nómina.');
+      return;
+    }
     if (entity === 'leads' && form?.mode === 'create' && !String(formValues.client_document_number || '').trim()) {
       setFormError('Ingresa el número de identificación. Lo usaremos para encontrar o crear la ficha principal.');
       return;
@@ -512,8 +730,17 @@ export default function ResourcePage({
       const editingForm = form;
       const payload = Object.fromEntries(Object.entries(formValues).filter(([key]) =>
         (editingForm?.allowedFields ? editingForm.allowedFields.includes(key) : (!visibleFields?.length || visibleFields.includes(key))) && !(entity === 'projects' && key === 'total_amount') &&
+        !(entity === 'leads' && key === 'project_code') &&
         !(entity === 'leads' && form?.item?.status === 'ganado' && key === 'status')
       ));
+      if (entity === 'payments' && formValues.payment_type === 'ingreso_anterior') {
+        payload.client_id = null;
+        payload.project_id = null;
+        payload.payment_method = null;
+        payload.receipt_url = null;
+        payload.status = 'confirmado';
+        payload.notes = String(payload.notes || 'Ingreso recibido por trabajos anteriores al uso de PIXELÉE MANAGER; sin cliente ni proyecto identificable.').trim();
+      }
       if (entity === 'leads' && editingForm.mode === 'create') {
         payload.clientProfile = {
           client_type: formValues.client_type,
@@ -576,6 +803,17 @@ export default function ResourcePage({
     } catch (e) {
       setToast(e.message);
     }
+  };
+
+  const finishHandoff = async (row) => {
+    if (handoffing) return;
+    setHandoffing(true);
+    try {
+      await post(`/commercial/opportunities/${row.id}/handoff`, {});
+      setToast('Proyecto enviado al área responsable.');
+      await load();
+    } catch (e) { setToast(e.message || 'No se pudo finalizar la entrega.'); }
+    finally { setHandoffing(false); }
   };
 
   const openDetail = async (id) => {
@@ -721,16 +959,17 @@ export default function ResourcePage({
               : undefined,
             renderCell: (params) => renderValue(field, params.row[field], fieldDef, options),
           })),
-          ...((hasRowIdentity || canEdit || canDelete || (entity === 'leads' && generateContract && canManage)) ? [{
+          ...((hasRowIdentity || canEdit || canDelete || (entity === 'leads' && generateContract && canManage) || (entity === 'leads' && completeHandoff && canManage)) ? [{
             field: '__actions', headerName: 'Acciones', sortable: false, filterable: false,
             minWidth: entity === 'leads' ? 300 : 120, flex: entity === 'leads' ? 1.5 : 0.45,
             renderCell: ({ row }) => <div className="flex min-w-0 items-center gap-1 overflow-x-auto py-1">
               {row.id != null && <button onClick={() => openDetail(row.id)} className="rounded-md p-1.5 text-slate-400 hover:bg-white/5 hover:text-[#b4ff1e]" title="Ver detalle" aria-label="Ver detalle"><Eye size={15} /></button>}
               {canEdit && <button onClick={() => openEdit(row)} className="rounded-md p-1.5 text-slate-400 hover:bg-white/5 hover:text-white" title="Editar" aria-label="Editar"><Pencil size={15} /></button>}
-              {entity === 'leads' && canManage && COMMERCIAL_PHASES.indexOf(row.sales_phase || 'prospecto_recibido') > 0 && <button onClick={() => moveLeadPhase(row, -1)} className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-[#b4ff1e] hover:bg-white/5" title="Devolver una fase"><ArrowLeft size={14} /> F{COMMERCIAL_PHASES.indexOf(row.sales_phase || 'prospecto_recibido')}</button>}
-              {entity === 'leads' && canManage && COMMERCIAL_PHASES.indexOf(row.sales_phase || 'prospecto_recibido') >= 0 && COMMERCIAL_PHASES.indexOf(row.sales_phase || 'prospecto_recibido') < COMMERCIAL_PHASES.length - 1 && <button onClick={() => moveLeadPhase(row, 1)} className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-[#b4ff1e] hover:bg-white/5" title="Avanzar una fase"><ArrowRight size={14} /> F{COMMERCIAL_PHASES.indexOf(row.sales_phase || 'prospecto_recibido') + 2}</button>}
+              {entity === 'leads' && canManage && COMMERCIAL_PHASES.indexOf(row.sales_phase || 'prospecto_recibido') > 0 && (!['ganado', 'perdido'].includes(row.status) || (row.sales_phase === 'anticipo_confirmado' && row.status === 'ganado' && !row.handed_off_at)) && <button onClick={() => moveLeadPhase(row, -1)} className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-[#b4ff1e] hover:bg-white/5" title="Devolver una fase"><ArrowLeft size={14} /> F{COMMERCIAL_PHASES.indexOf(row.sales_phase || 'prospecto_recibido')}</button>}
+              {entity === 'leads' && canManage && row.status !== 'perdido' && COMMERCIAL_PHASES.indexOf(row.sales_phase || 'prospecto_recibido') >= 0 && COMMERCIAL_PHASES.indexOf(row.sales_phase || 'prospecto_recibido') < COMMERCIAL_PHASES.length - 1 && <button onClick={() => moveLeadPhase(row, 1)} className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-[#b4ff1e] hover:bg-white/5" title="Avanzar una fase"><ArrowRight size={14} /> F{COMMERCIAL_PHASES.indexOf(row.sales_phase || 'prospecto_recibido') + 2}</button>}
               {entity === 'leads' && canManage && row.sales_phase === 'alcance_definido' && <button onClick={() => openDetail(row.id)} className="shrink-0 rounded-md px-2 py-1 text-xs font-medium text-cyan-300 hover:bg-white/5">Cotizar</button>}
               {entity === 'leads' && generateContract && canManage && row.sales_phase === 'contrato_firmado' && <button onClick={() => setContractOpportunity(row)} className="inline-flex shrink-0 items-center gap-1 rounded-md bg-[#b4ff1e] px-2.5 py-1 text-xs font-semibold text-[#101208] hover:bg-[#c9ff52]" title="Generar contrato para esta oportunidad"><FileSignature size={13} /> Generar</button>}
+              {entity === 'leads' && completeHandoff && canManage && row.status === 'ganado' && !row.handed_off_at && <button onClick={() => finishHandoff(row)} disabled={handoffing} className="inline-flex shrink-0 items-center gap-1 rounded-md bg-[#b4ff1e] px-2.5 py-1 text-xs font-semibold text-[#101208] disabled:opacity-50">{handoffing ? 'Enviando…' : 'Finalizar y enviar'}</button>}
               {canDelete && <button onClick={() => setConfirm({ id: row.id, name: row[columns[0][0]] })} className="rounded-md p-1.5 text-slate-400 hover:bg-red-500/10 hover:text-red-400" title="Eliminar" aria-label="Eliminar"><Trash2 size={15} /></button>}
             </div>,
           }] : []),
@@ -796,16 +1035,55 @@ export default function ResourcePage({
                 onChange={(k, v) => setFormValues((prev) => ({ ...prev, [k]: v }))} options={options} />
             </div>
           </section>}
-          {Object.entries(def.fields).filter(([name]) => !form?.allowedFields || form.allowedFields.includes(name)).map(([name, f]) => {
+          {entity === 'payments' && formValues.payment_type === 'ingreso_anterior' && <section className="sm:col-span-2 my-2 rounded-xl border border-amber-400/30 bg-amber-400/10 p-4 text-sm text-amber-100">
+            Este recaudo se registrará con fecha de hoy y quedará identificado como ingreso por trabajos anteriores. No se asociará a ningún cliente ni proyecto.
+          </section>}
+          {Object.entries(def.fields).sort(([a], [b]) => {
+            if (entity === 'payments') {
+              const order = ['payment_type', 'payment_date', 'amount', 'payment_reference', 'client_id', 'project_id', 'payment_method', 'status', 'receipt_url', 'notes'];
+              return order.indexOf(a) - order.indexOf(b);
+            }
+            if (entity !== 'expenses') return 0;
+            const order = ['category', 'project_id', 'description', 'amount', 'expense_date', 'supplier', 'payment_method', 'receipt_url'];
+            return order.indexOf(a) - order.indexOf(b);
+          }).filter(([name]) => !form?.allowedFields || form.allowedFields.includes(name)).map(([name, f]) => {
             if (!form?.allowedFields && visibleFields?.length && !visibleFields.includes(name)) return null;
             if (entity === 'projects' && name === 'total_amount') return null;
-            if (entity === 'leads' && form?.item?.status === 'ganado' && name === 'status') return null;
+            if (entity === 'expenses' && name === 'project_id' && formValues.category !== 'Gastos de proyecto') return null;
+            if (entity === 'payments' && formValues.payment_type === 'ingreso_anterior' && ['project_id', 'client_id', 'payment_method', 'receipt_url'].includes(name)) return null;
+            if (entity === 'leads' && name === 'status' && (form?.item?.sales_phase !== 'contrato_firmado' || ['ganado', 'perdido'].includes(form?.item?.status))) return null;
             if (entity === 'client_service_engagements' && name === 'project_id' && formValues.department === 'Marketing') return null;
-            const fieldDef = entity === 'client_service_engagements' && name === 'project_id' && formValues.department === 'Desarrollo'
-              ? { ...f, required: true }
-              : f;
-            return <FormField key={name} name={name} def={fieldDef} value={formValues[name]} entity={entity}
-              onChange={(k, v) => setFormValues((prev) => ({ ...prev, [k]: v, ...(entity === 'client_service_engagements' && k === 'department' && v === 'Marketing' ? { project_id: '' } : {}) }))} options={options} />;
+            let fieldDef = entity === 'client_service_engagements' && name === 'project_id' && formValues.department === 'Desarrollo'
+              ? { ...f, required: true } : f;
+            if (entity === 'leads' && (form?.mode === 'create' || form?.item?.sales_phase === COMMERCIAL_PHASES[0]) && LEAD_PHASE_ONE_LABELS[name]) {
+              fieldDef = { ...fieldDef, label: LEAD_PHASE_ONE_LABELS[name] };
+            }
+            if (entity === 'leads' && name === 'status' && form?.item?.sales_phase === 'contrato_firmado') fieldDef = { ...f, type: 'e:abierta,ganado,perdido', values: ['abierta', 'ganado', 'perdido'], label: 'Estado comercial' };
+            if (entity === 'expenses' && name === 'supplier' && formValues.category === 'Nómina') fieldDef = { ...fieldDef, required: true };
+            if (entity === 'payments' && formValues.payment_type === 'ingreso_anterior' && name === 'payment_date') fieldDef = { ...fieldDef, label: 'Fecha de registro', help: 'Se registra con la fecha de hoy; el ingreso corresponde a trabajos anteriores.' };
+            if (entity === 'payments' && formValues.payment_type === 'ingreso_anterior' && name === 'status') fieldDef = { ...fieldDef, type: 'e:confirmado', values: ['confirmado'] };
+            return <FormField key={name} name={name} def={fieldDef} value={formValues[name]} entity={entity} expenseCategory={formValues.category} paymentType={formValues.payment_type}
+              readOnly={entity === 'leads' && (name === 'project_code' || name === 'sales_phase')
+                || entity === 'payments' && formValues.payment_type === 'ingreso_anterior' && (name === 'payment_date' || name === 'status')
+                || entity === 'quotes' && form?.mode === 'create' && ((name === 'client_id' && defaultFilters.client_id) || (name === 'lead_id' && defaultFilters.lead_id) || (name === 'quote_number' && defaultFilters.quote_number))}
+              placeholder={name === 'project_code' ? 'Se genera al crear la oportunidad' : undefined}
+              onChange={(k, v) => setFormValues((prev) => ({ ...prev, [k]: v,
+                ...(entity === 'client_service_engagements' && k === 'department' && v === 'Marketing' ? { project_id: '' } : {}),
+                ...(entity === 'expenses' && k === 'category' && v !== 'Gastos de proyecto' ? { project_id: '' } : {}),
+                ...(entity === 'expenses' && k === 'category' ? { supplier: '' } : {}),
+                ...(entity === 'payments' && k === 'payment_type' && v === 'ingreso_anterior' ? {
+                  client_id: '', project_id: '', payment_date: todayInBogota(), payment_method: '', status: 'confirmado',
+                  payment_reference: 'Ingreso por trabajos anteriores',
+                  notes: 'Ingreso recibido por trabajos realizados antes de usar PIXELÉE MANAGER; sin cliente ni proyecto identificable.',
+                } : {}),
+                ...(entity === 'payments' && k === 'payment_type' && v !== 'ingreso_anterior' && prev.payment_type === 'ingreso_anterior' ? {
+                  client_id: '', project_id: '', payment_method: '', status: '',
+                } : {}),
+                ...(entity === 'quotes' && k === 'client_id' && form?.mode === 'create' && !defaultFilters.lead_id ? { lead_id: '' } : {}),
+              }))} options={entity === 'quotes' && form?.mode === 'create' ? {
+                ...options,
+                lead_id: quoteLeadOptionsClientId === formValues.client_id ? quoteLeadOptions : [],
+              } : options} />;
           })}
           {formError && <div className="sm:col-span-2 bg-red-50 border border-red-200 text-red-700 text-sm rounded-lg px-3 py-2">{formError}</div>}
         </form>
@@ -827,15 +1105,27 @@ export default function ResourcePage({
           </div> : undefined}>
         {detail && (
           <>
+            {entity === 'leads' && detail.item.sales_phase === 'propuesta_aprobada' && (() => {
+              const acceptedQuote = detail.related?.quotes?.find((quote) => quote.status === 'aceptada');
+              return <section className="mb-6 rounded-xl border border-emerald-200 bg-emerald-50/70 p-4">
+                <h3 className="mb-1 text-sm font-bold text-emerald-900">Propuesta aceptada</h3>
+                <p className="text-xs text-emerald-800">La cotización aceptada se vinculó automáticamente con esta oportunidad y su cliente principal.</p>
+                {acceptedQuote?.quote_number && <p className="mt-2 text-xs font-semibold text-emerald-900">Cotización: {acceptedQuote.quote_number}</p>}
+              </section>;
+            })()}
             {entity === 'leads' && detail.item.sales_phase === 'alcance_definido' && (
               <section className="mb-6 rounded-xl border border-indigo-100 bg-indigo-50/40 p-4">
                 <h3 className="mb-1 text-sm font-bold text-slate-800">Cotización de esta oportunidad</h3>
                 <p className="mb-3 text-xs text-slate-600">Créala aquí, agrega sus conceptos y actualiza la misma cotización si el cliente pide cambios. Márcala como enviada y luego como aceptada cuando el cliente la apruebe.</p>
-                <ResourcePage entity="quotes" compact hideFilters defaultFilters={{ lead_id: detail.item.id, client_id: detail.item.converted_client_id }} />
+                {detail.item.converted_client_id && detail.item.project_code
+                  ? <ResourcePage entity="quotes" compact hideFilters defaultFilters={{ lead_id: detail.item.id, client_id: detail.item.converted_client_id, quote_number: detail.item.project_code }} />
+                  : <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                    Esta oportunidad no tiene cliente principal o ID de proyecto vinculado. Vincula una ficha de cliente existente y verifica el ID antes de crear la cotización; no se creará otro cliente desde aquí.
+                  </p>}
               </section>
             )}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1 mb-6">
-              {detailFields.map(([k, f]) => (
+              {detailFields.filter(([key]) => !(entity === 'leads' && key === 'accepted_quote_id' && detail.item.sales_phase === 'propuesta_aprobada')).map(([k, f]) => (
                 <div key={k} className="py-2 border-b border-slate-100">
                   <p className="text-xs text-slate-400">{f.label}</p>
                   <div className="text-sm text-slate-800 mt-0.5">{renderValue(k, detail.item[k], f, options, { truncate: false })}</div>
