@@ -5,19 +5,20 @@ export default function Accounting() {
   return (
     <ModulePage
       title="Contabilidad"
-      description="Facturación, recaudos, gastos y utilidades. Las cotizaciones y el valor acordado se gestionan desde Comercial."
+      description="Sigue lo contratado, lo cobrado y lo gastado; registra cada movimiento una sola vez y consulta su impacto por cliente y proyecto."
       overview={<AccountingOverview />}
+      defaultTab="overview"
       tabs={[
-        { id: 'invoices', label: 'Facturas', group: 'Ventas y contratos', entity: 'invoices' },
-        { id: 'contracts', label: 'Contratos', group: 'Ventas y contratos', entity: 'contracts' },
-        { id: 'payments', label: 'Pagos recibidos', group: 'Recaudos', entity: 'payments' },
-        { id: 'expenses', label: 'Gastos', group: 'Gastos y costos', entity: 'expenses' },
-        { id: 'extra_expenses', label: 'Gastos adicionales', group: 'Gastos y costos', entity: 'extra_expenses' },
-        { id: 'project_costs', label: 'Costos de proyectos', group: 'Gastos y costos', entity: 'project_costs' },
-        { id: 'bonuses', label: 'Bonificaciones', group: 'Utilidades y retiros', entity: 'bonuses' },
-        { id: 'distributions', label: 'Distribuciones', group: 'Utilidades y retiros', entity: 'profit_distributions' },
-        { id: 'items', label: 'Participaciones', group: 'Utilidades y retiros', entity: 'profit_distribution_items' },
-        { id: 'withdrawals', label: 'Retiros', group: 'Utilidades y retiros', entity: 'withdrawals' },
+        { id: 'invoices', label: 'Facturas emitidas', group: 'Ingresos', entity: 'invoices' },
+        { id: 'payments', label: 'Recaudos recibidos', group: 'Ingresos', entity: 'payments' },
+        { id: 'contracts', label: 'Contratos', group: 'Ingresos', entity: 'contracts' },
+        { id: 'expenses', label: 'Gastos operativos', group: 'Egresos', entity: 'expenses' },
+        { id: 'project_costs', label: 'Costos directos de proyecto', group: 'Egresos', entity: 'project_costs' },
+        { id: 'extra_expenses', label: 'Otros egresos (registros anteriores)', group: 'Egresos', entity: 'extra_expenses', allowCreate: false, allowEdit: false, allowDelete: false },
+        { id: 'bonuses', label: 'Bonificaciones', group: 'Administración', entity: 'bonuses' },
+        { id: 'distributions', label: 'Distribución de utilidades', group: 'Administración', entity: 'profit_distributions' },
+        { id: 'items', label: 'Participaciones', group: 'Administración', entity: 'profit_distribution_items' },
+        { id: 'withdrawals', label: 'Retiros', group: 'Administración', entity: 'withdrawals' },
       ]}
     />
   );

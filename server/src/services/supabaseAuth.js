@@ -40,6 +40,7 @@ async function call(path, { method = 'GET', body, token, service = false } = {})
     method,
     headers: h,
     body: body ? JSON.stringify(body) : undefined,
+    signal: AbortSignal.timeout(10000),
   });
   let data = null;
   try { data = await res.json(); } catch { data = null; }

@@ -22,7 +22,7 @@ async function financialRows(from, to) {
     query(`select *, proyecto_id as project_id, cliente_id as client_id, valor as amount, fecha_pago as payment_date, metodo_pago as payment_method, tipo_pago as payment_type, estado as status, url_comprobante as receipt_url, observaciones as notes, registrado_por as registered_by, fecha_creacion as created_at from public.pagos where true ${p.sql} order by fecha_pago desc`, p.params),
     query(`select *, proyecto_id as project_id, categoria as category, descripcion as description, valor as amount, fecha_gasto as expense_date, proveedor as supplier, metodo_pago as payment_method, url_comprobante as receipt_url, registrado_por as registered_by, fecha_creacion as created_at from public.gastos where true ${e.sql} order by fecha_gasto desc`, e.params),
     query(`select *, proyecto_id as project_id, descripcion as description, categoria as category, monto as amount, fecha_gasto as spent_at, url_comprobante as receipt_url, observaciones as notes, creado_por as created_by, fecha_creacion as created_at from public.gastos_adicionales where true ${ee.sql} order by fecha_gasto desc`, ee.params),
-    query(`select *, proyecto_id as project_id, tipo_costo as cost_type, descripcion as description, valor as amount, fecha_costo as cost_date, gasto_id as expense_id, fecha_creacion as created_at from public.costos_proyecto where true ${pc.sql} order by fecha_costo desc`, pc.params),
+    query(`select *, proyecto_id as project_id, tipo_costo as cost_type, descripcion as description, valor as amount, fecha_costo as cost_date, gasto_id as expense_id, fecha_creacion as created_at from public.costos_proyecto where gasto_id is null ${pc.sql} order by fecha_costo desc`, pc.params),
     query(`select *, cliente_id as client_id, proyecto_id as project_id, valor as amount, motivo as reason, estado as status, fecha_asignacion as granted_at, observaciones as notes, creado_por as created_by, fecha_creacion as created_at from public.bonificaciones where true ${b.sql} order by fecha_asignacion desc`, b.params),
     query(`select *, cliente_id as client_id, proyecto_id as project_id, numero_factura as invoice_number, fecha_emision as issue_date, fecha_vencimiento as due_date, valor_impuestos as tax_amount, valor_total as total_amount, estado as status, url_factura as invoice_url, fecha_creacion as created_at from public.facturas where true ${i.sql} order by fecha_emision desc`, i.params),
     query(`select ct.*, ct.proyecto_id as project_id, ct.valor_contrato as amount, ct.estado as status, ct.fecha_creacion as created_at, p.cliente_id as client_id, p.nombre_proyecto as project_name from public.contratos ct join public.proyectos p on p.id = ct.proyecto_id where ct.estado <> 'cancelado'`),
@@ -52,19 +52,24 @@ export async function getDashboardSummary() {
       (select coalesce(sum(valor_total),0) from public.facturas where estado <> 'anulada') as invoiced,
       (select coalesce(sum(valor),0) from public.gastos) as expenses,
       (select coalesce(sum(monto),0) from public.gastos_adicionales) as extra_expenses,
-      (select coalesce(sum(valor),0) from public.costos_proyecto) as project_costs,
+      (select coalesce(sum(valor),0) from public.costos_proyecto where gasto_id is null) as project_costs,
       (select coalesce(sum(valor),0) from public.bonificaciones where estado='aplicada') as bonuses,
       (select coalesce(sum(valor),0) from public.pagos where estado='confirmado') as confirmed_payments,
       (select coalesce(sum(valor),0) from public.pagos where estado='reembolsado' or tipo_pago='reembolso') as refunds,
+      (select coalesce(sum(valor),0) from public.pagos where estado='confirmado' and tipo_pago <> 'ingreso_anterior') as attributed_confirmed_payments,
+      (select coalesce(sum(valor),0) from public.pagos where (estado='reembolsado' or tipo_pago='reembolso') and tipo_pago <> 'ingreso_anterior') as attributed_refunds,
+      (select coalesce(sum(valor),0) from public.pagos where estado='confirmado' and tipo_pago='ingreso_anterior') as prior_income,
       (select coalesce(sum(p.valor_total),0) from public.proyectos p) +
       (select coalesce(sum(l.valor_contrato),0) from public.prospectos l where l.estado='ganado' and not exists
         (select 1 from public.servicios_cliente s where s.prospecto_id=l.id and s.proyecto_id is not null)) as contracted`);
   const collected = round2(num(counts.confirmed_payments) - num(counts.refunds));
+  const attributedCollected = round2(num(counts.attributed_confirmed_payments) - num(counts.attributed_refunds));
   const totalExpenses = round2(num(counts.expenses) + num(counts.extra_expenses) + num(counts.project_costs));
   const profit = round2(collected - totalExpenses - num(counts.bonuses));
   const totals = {
     contracted: num(counts.contracted), invoiced: num(counts.invoiced), collected,
-    refunds: num(counts.refunds), balance: round2(num(counts.contracted) - collected),
+    refunds: num(counts.refunds), balance: round2(num(counts.contracted) - attributedCollected),
+    priorIncome: num(counts.prior_income),
     normalExpenses: num(counts.expenses), extraExpenses: num(counts.extra_expenses),
     projectCosts: num(counts.project_costs), totalExpenses, bonuses: num(counts.bonuses),
     profit, margin: margin(collected, profit),
@@ -87,12 +92,17 @@ export async function getDashboardDetails() {
     query(`select to_char(date_trunc('month', fecha_pago), 'YYYY-MM') as month,
       coalesce(sum(valor),0) as value from public.pagos where estado='confirmado'
       and fecha_pago >= date_trunc('month', current_date) - interval '5 months' group by 1 order by 1`),
-    query(`select to_char(date_trunc('month', fecha_gasto), 'YYYY-MM') as month,
-      coalesce(sum(valor),0) as value from public.gastos
-      where fecha_gasto >= date_trunc('month', current_date) - interval '5 months' group by 1 order by 1`),
+    query(`select to_char(date_trunc('month', spent_at), 'YYYY-MM') as month, coalesce(sum(value),0) as value
+      from (
+        select fecha_gasto as spent_at, valor as value from public.gastos
+        union all select fecha_gasto as spent_at, monto as value from public.gastos_adicionales
+        union all select fecha_costo as spent_at, valor as value from public.costos_proyecto where gasto_id is null
+      ) all_expenses
+      where spent_at >= date_trunc('month', current_date) - interval '5 months'
+      group by 1 order by 1`),
     query(`select id, nombre_tabla as table_name, accion as action, fecha_creacion as created_at, registro_id as record_id
       from public.registros_actividad order by fecha_creacion desc limit 8`),
-    query(`select pa.id, pa.valor as amount, pa.fecha_pago as date, pa.estado as status,
+    query(`select pa.id, pa.valor as amount, pa.fecha_pago as date, pa.estado as status, pa.tipo_pago as payment_type,
       c.nombre_empresa as client_name, pr.nombre_proyecto as project_name from public.pagos pa
       left join public.clientes c on c.id=pa.cliente_id left join public.proyectos pr on pr.id=pa.proyecto_id
       order by pa.fecha_pago desc, pa.fecha_creacion desc limit 8`),
@@ -125,10 +135,14 @@ export async function getAccountingOverview(from, to) {
   const b = RANGE(from, to, 'fecha_asignacion'); const i = RANGE(from, to, 'fecha_emision');
   const [payments, expenses, extraExpenses, projectCosts, bonuses, invoices, contracts, contractedRow] = await Promise.all([
     queryOne(`select count(*)::int as count, coalesce(sum(valor) filter (where estado='confirmado'),0) as confirmed,
-      coalesce(sum(valor) filter (where estado='reembolsado' or tipo_pago='reembolso'),0) as refunds from public.pagos where true ${p.sql}`, p.params),
+      coalesce(sum(valor) filter (where estado='reembolsado' or tipo_pago='reembolso'),0) as refunds,
+      coalesce(sum(valor) filter (where estado='confirmado' and tipo_pago <> 'ingreso_anterior'),0) as attributed_confirmed,
+      coalesce(sum(valor) filter (where (estado='reembolsado' or tipo_pago='reembolso') and tipo_pago <> 'ingreso_anterior'),0) as attributed_refunds,
+      coalesce(sum(valor) filter (where estado='confirmado' and tipo_pago='ingreso_anterior'),0) as prior_income
+      from public.pagos where true ${p.sql}`, p.params),
     queryOne(`select count(*)::int as count, coalesce(sum(valor),0) as amount from public.gastos where true ${e.sql}`, e.params),
     queryOne(`select count(*)::int as count, coalesce(sum(monto),0) as amount from public.gastos_adicionales where true ${ee.sql}`, ee.params),
-    queryOne(`select count(*)::int as count, coalesce(sum(valor),0) as amount from public.costos_proyecto where true ${pc.sql}`, pc.params),
+    queryOne(`select count(*)::int as count, coalesce(sum(valor),0) as amount from public.costos_proyecto where gasto_id is null ${pc.sql}`, pc.params),
     queryOne(`select count(*)::int as count, coalesce(sum(valor) filter (where estado='aplicada'),0) as amount from public.bonificaciones where true ${b.sql}`, b.params),
     queryOne(`select count(*)::int as count, coalesce(sum(valor_total) filter (where estado<>'anulada'),0) as amount from public.facturas where true ${i.sql}`, i.params),
     queryOne(`select count(*)::int as count from public.contratos where estado<>'cancelado'`),
@@ -138,11 +152,13 @@ export async function getAccountingOverview(from, to) {
         (select 1 from public.servicios_cliente s where s.prospecto_id=l.id and s.proyecto_id is not null)) as amount`),
   ]);
   const collected = round2(num(payments.confirmed) - num(payments.refunds));
+  const attributedCollected = round2(num(payments.attributed_confirmed) - num(payments.attributed_refunds));
   const totalExpenses = round2(num(expenses.amount) + num(extraExpenses.amount) + num(projectCosts.amount));
   const profit = round2(collected - totalExpenses - num(bonuses.amount));
   const totals = {
     contracted: num(contractedRow.amount), invoiced: num(invoices.amount), collected,
-    refunds: num(payments.refunds), balance: round2(num(contractedRow.amount) - collected),
+    refunds: num(payments.refunds), balance: round2(num(contractedRow.amount) - attributedCollected),
+    priorIncome: num(payments.prior_income),
     normalExpenses: num(expenses.amount), extraExpenses: num(extraExpenses.amount),
     projectCosts: num(projectCosts.amount), totalExpenses, bonuses: num(bonuses.amount),
     profit, margin: margin(collected, profit),
@@ -154,14 +170,18 @@ export async function getAccountingOverview(from, to) {
     coalesce((select sum(ct.valor_contrato) from public.contratos ct join public.proyectos p on p.id=ct.proyecto_id
       where p.cliente_id=c.id and ct.estado <> 'cancelado'),0) as contracted,
     coalesce((select sum(pa.valor) from public.pagos pa where pa.cliente_id=c.id and pa.estado='confirmado'),0) as collected,
-    coalesce((select sum(g.valor) from public.gastos g join public.proyectos p on p.id=g.proyecto_id where p.cliente_id=c.id),0) as expenses,
+    coalesce((select sum(g.valor) from public.gastos g join public.proyectos p on p.id=g.proyecto_id where p.cliente_id=c.id),0) +
+    coalesce((select sum(ge.monto) from public.gastos_adicionales ge join public.proyectos p on p.id=ge.proyecto_id where p.cliente_id=c.id),0) +
+    coalesce((select sum(pc.valor) from public.costos_proyecto pc join public.proyectos p on p.id=pc.proyecto_id where p.cliente_id=c.id and pc.gasto_id is null),0) as expenses,
     coalesce((select sum(f.valor_total) from public.facturas f where f.cliente_id=c.id and f.estado <> 'anulada'),0) as invoiced
     from public.clientes c order by c.nombre_empresa`);
   const byProject = await query(`select p.id, p.nombre_proyecto as name, p.codigo_proyecto as code,
     p.estado as status, c.nombre_empresa as client_name, p.valor_total as total_amount,
     coalesce((select sum(ct.valor_contrato) from public.contratos ct where ct.proyecto_id=p.id and ct.estado <> 'cancelado'),0) as contracted,
     coalesce((select sum(pa.valor) from public.pagos pa where pa.proyecto_id=p.id and pa.estado='confirmado'),0) as collected,
-    coalesce((select sum(g.valor) from public.gastos g where g.proyecto_id=p.id),0) as expenses
+    coalesce((select sum(g.valor) from public.gastos g where g.proyecto_id=p.id),0) +
+    coalesce((select sum(ge.monto) from public.gastos_adicionales ge where ge.proyecto_id=p.id),0) +
+    coalesce((select sum(pc.valor) from public.costos_proyecto pc where pc.proyecto_id=p.id and pc.gasto_id is null),0) as expenses
     from public.proyectos p left join public.clientes c on c.id=p.cliente_id order by p.fecha_creacion desc`);
   const decorate = (row) => {
     const contractedAmount = num(row.total_amount);
@@ -294,7 +314,7 @@ export async function getProjectFinancials(projectId) {
     query(`select proyecto_id as project_id, cliente_id as client_id, valor_total as total_amount, estado as status from public.facturas where proyecto_id=$1`,[projectId]),
     query(`select proyecto_id as project_id, valor as amount from public.gastos where proyecto_id=$1`,[projectId]),
     query(`select proyecto_id as project_id, monto as amount from public.gastos_adicionales where proyecto_id=$1`,[projectId]),
-    query(`select proyecto_id as project_id, valor as amount from public.costos_proyecto where proyecto_id=$1`,[projectId]),
+    query(`select proyecto_id as project_id, valor as amount from public.costos_proyecto where proyecto_id=$1 and gasto_id is null`,[projectId]),
     query(`select proyecto_id as project_id, valor as amount, estado as status from public.bonificaciones where proyecto_id=$1`,[projectId]),
   ]);
   return computeTotals({contracted:num(project.total_amount),payments,invoices,expenses,extraExpenses:extras,projectCosts:costs,bonuses});

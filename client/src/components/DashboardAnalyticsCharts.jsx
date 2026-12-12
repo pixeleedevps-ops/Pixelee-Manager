@@ -52,7 +52,7 @@ function MonthlyOperatingResultChart({ monthly }) {
 function RecentCollectionsChart({ movements }) {
   const totals = new Map();
   movements.filter((movement) => movement.status === 'confirmado').forEach((movement) => {
-    const client = movement.client_name || 'Sin cliente asociado';
+    const client = movement.payment_type === 'ingreso_anterior' ? 'Ingreso anterior · trabajos previos' : movement.client_name || 'Sin cliente asociado';
     totals.set(client, (totals.get(client) || 0) + (Number(movement.amount) || 0));
   });
   const entries = [...totals.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8);
@@ -69,9 +69,9 @@ function RecentCollectionsChart({ movements }) {
       y: { grid: { display: false }, border: { display: false }, ticks: { color: chartPalette.text, autoSkip: false } },
     },
   };
-  return <Section title="Recaudos recientes por cliente">
-    <ChartCanvas type="bar" data={data} options={options} ariaLabel="Recaudos confirmados recientes agrupados por cliente" className="manager-client-chart" />
-    <p className="mt-2 text-xs text-slate-400">Agrupación de los últimos movimientos recibidos; solo incluye pagos confirmados.</p>
+  return <Section title="Recaudos recientes agrupados">
+    <ChartCanvas type="bar" data={data} options={options} ariaLabel="Recaudos confirmados recientes agrupados por cliente o tipo de ingreso" className="manager-client-chart" />
+    <p className="mt-2 text-xs text-slate-400">Agrupa los últimos movimientos por cliente; los ingresos anteriores aparecen en su propio grupo.</p>
   </Section>;
 }
 

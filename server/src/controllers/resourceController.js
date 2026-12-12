@@ -1,6 +1,7 @@
 import { CATALOG, ENTITIES, publicSchema, ALL_PERMISSIONS } from '../services/catalog.js';
 import * as crud from '../services/crud.js';
 import { getAllOptions } from '../services/options.js';
+import { query, TABLE_NAMES, COLUMN_NAMES } from '../db.js';
 import { ensureClientStorageFolder } from '../services/clientStorage.js';
 import { ROLE_LABELS, hasPermission, isGerenciaRole, canAccessCommercial } from '../middleware/auth.js';
 
@@ -28,14 +29,70 @@ export async function getSchema(req, res) {
 export async function getOptions(req, res) {
   const keys = String(req.query.keys || '').split(',').filter(Boolean);
   if (keys.some((key) => ['quote_id', 'accepted_quote_id'].includes(key)) && !canAccessCommercial(req.user.role)) return deny(res, 'commercial.view');
+  if (keys.includes('lead_id') && req.query.client_id && !canAccessCommercial(req.user.role)) return deny(res, 'commercial.view');
   if (keys.includes('converted_client_id') && !hasPermission(req.perms, 'clients.view')) return deny(res, 'clients.view');
-  return res.json({ options: await getAllOptions(keys, { leadId: req.query.lead_id }) });
+  return res.json({ options: await getAllOptions(keys, { leadId: req.query.lead_id, clientId: req.query.client_id }) });
 }
 
 export async function findClientsByIdentification(req, res) {
   if (!canAccessCommercial(req.user.role)) return deny(res, 'commercial.view');
   const items = await crud.findClientsByIdentification(req.query.document_type || '', req.query.document_number || '');
   return res.json({ items });
+}
+
+export async function getExpenseCategories(req, res) {
+  if (!hasPermission(req.perms, 'accounting.view')) return deny(res, 'accounting.view');
+  const term = String(req.query.q || '').trim().slice(0, 80);
+  if (!term) return res.json({ items: [] });
+  const items = await query(`select category from (
+      select categoria as category from public.gastos
+      union all select categoria as category from public.gastos_adicionales
+      union all select tipo_costo as category from public.costos_proyecto
+    ) categories
+    where nullif(btrim(category),'') is not null and category ilike $1
+    group by category order by min(lower(category)), category limit 12`, [`%${term}%`]);
+  return res.json({ items: items.map((row) => row.category) });
+}
+
+export async function searchExpenseProjects(req, res) {
+  if (!hasPermission(req.perms, 'accounting.view')) return deny(res, 'accounting.view');
+  const term = String(req.query.q || '').trim().slice(0, 80);
+  if (term.length < 2) return res.json({ items: [] });
+  const projects = TABLE_NAMES.projects || 'proyectos';
+  const clients = TABLE_NAMES.clients || 'clientes';
+  const projectName = COLUMN_NAMES.projects?.project_name || 'nombre_proyecto';
+  const projectClient = COLUMN_NAMES.projects?.client_id || 'cliente_id';
+  const clientName = COLUMN_NAMES.clients?.company_name || 'nombre_empresa';
+  const rows = await query(`select p.id, p.${projectName}::text as project_name,
+      c.${clientName}::text as client_name
+    from public.${projects} p
+    left join public.${clients} c on c.id = p.${projectClient}
+    where p.${projectName} ilike $1 or c.${clientName} ilike $1
+    order by p.${projectName} asc limit 12`, [`%${term}%`]);
+  return res.json({ items: rows.map((row) => ({
+    id: row.id,
+    label: row.client_name ? `${row.project_name} · ${row.client_name}` : row.project_name,
+    projectName: row.project_name,
+    clientName: row.client_name,
+  })) });
+}
+
+export async function searchPayrollEmployees(req, res) {
+  if (!hasPermission(req.perms, 'accounting.view')) return deny(res, 'accounting.view');
+  const term = String(req.query.q || '').trim().slice(0, 80);
+  if (term.length < 2) return res.json({ items: [] });
+  const profiles = TABLE_NAMES.profiles || 'perfiles';
+  const rows = await query(`select id, full_name, role
+    from public.${profiles}
+    where is_active = true
+      and role in ('administrador','direccion','comercial','marketing','desarrollo','finanzas','soporte','gerencia','empleado')
+      and (full_name ilike $1 or role ilike $1)
+    order by full_name asc limit 12`, [`%${term}%`]);
+  return res.json({ items: rows.map((row) => ({
+    id: row.id,
+    fullName: row.full_name,
+    role: ROLE_LABELS[row.role] || row.role,
+  })) });
 }
 
 /** GET /api/resources/:entity/schema */

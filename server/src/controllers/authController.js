@@ -52,7 +52,17 @@ export async function login(req, res) {
   const authUser = session.user || await getAuthUser(session.access_token);
   if (!authUser) return res.status(401).json({ error: 'No se pudo iniciar sesión. Verifica tus datos o inténtalo más tarde.' });
 
-  const profile = await ensureProfile(authUser);
+  let profile;
+  try {
+    profile = await ensureProfile(authUser);
+  } catch (cause) {
+    const timedOut = cause?.code === 'ETIMEDOUT' || /connection terminated due to connection timeout|connect(?:ion)? timeout/i.test(String(cause?.message || ''));
+    const error = new Error('La sesión de Supabase es válida, pero el servidor no pudo consultar el perfil en Postgres.');
+    error.status = 503;
+    error.code = timedOut ? 'AUTH_PROFILE_DB_CONNECTION_TIMEOUT' : 'AUTH_PROFILE_DB_QUERY_FAILED';
+    error.cause = cause;
+    throw error;
+  }
   if (!profile || !profile.is_active) return res.status(401).json({ error: 'No se pudo iniciar sesión. Verifica tus datos o inténtalo más tarde.' });
   return res.json({
     token: session.access_token,

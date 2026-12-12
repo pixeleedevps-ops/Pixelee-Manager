@@ -37,7 +37,7 @@ export function DevelopmentScheduleChart({ deliveries = [], projects = [] }) {
 export function ProjectProfitChart({ rows = [] }) {
   const projects = [...rows].sort((a, b) => Math.abs(Number(b.collected) || 0) - Math.abs(Number(a.collected) || 0)).slice(0, 8);
   const data = {
-    labels: projects.map((project) => project.name || 'Proyecto'),
+    labels: projects.map((project) => `${project.client_name || 'Cliente sin nombre'} — ${project.name || 'Proyecto'}`),
     datasets: [
       { label: 'Recaudado', data: projects.map((project) => Number(project.collected) || 0), backgroundColor: chartPalette.lime, borderRadius: 5, borderSkipped: false, maxBarThickness: 16 },
       { label: 'Gastos', data: projects.map((project) => Number(project.expenses) || 0), backgroundColor: 'rgba(120, 130, 115, 0.72)', borderRadius: 5, borderSkipped: false, maxBarThickness: 16 },
@@ -51,7 +51,8 @@ export function ProjectProfitChart({ rows = [] }) {
     },
     plugins: { tooltip: { callbacks: { label: (context) => ` ${context.dataset.label}: ${fmtMoney(context.raw)}` } } },
   };
-  return <Section title="Recaudado vs gastos por proyecto">
+  return <Section title="Recaudado vs gastos · principales proyectos">
     <ChartCanvas type="bar" data={data} options={options} ariaLabel="Comparación de recaudado y gastos para los principales proyectos" className="project-profit-chart" />
+    <p className="mt-2 text-xs text-slate-400">Muestra los 8 proyectos con más recaudo, identificados como Cliente — Proyecto.</p>
   </Section>;
 }

@@ -67,6 +67,7 @@ export const LABELS = {
   transferencia: 'Transferencia', efectivo: 'Efectivo', tarjeta: 'Tarjeta', pse: 'PSE',
   consignacion: 'Consignación', anticipo: 'Anticipo', abono: 'Abono',
   pago_final: 'Pago final', reembolso: 'Reembolso',
+  ingreso_anterior: 'Ingreso anterior · trabajo previo',
   // campaigns / leads
   planificada: 'Planificada', activa: 'Activa', pausada: 'Pausada', finalizada: 'Finalizada',
   nuevo: 'Nuevo', contactado: 'Contactado', calificado: 'Calificado', propuesta: 'Propuesta',

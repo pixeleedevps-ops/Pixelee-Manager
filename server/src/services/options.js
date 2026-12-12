@@ -31,7 +31,7 @@ export const OPTION_SOURCES = {
 import { query, TABLE_NAMES, COLUMN_NAMES } from '../db.js';
 
 /** Devuelve {id, label} de todas las fuentes, limitado a 500 por tabla. */
-export async function getAllOptions(requestedKeys = [], { leadId } = {}) {
+export async function getAllOptions(requestedKeys = [], { leadId, clientId } = {}) {
   const out = {};
   const sources = requestedKeys.length
     ? Object.entries(OPTION_SOURCES).filter(([key]) => requestedKeys.includes(key))
@@ -59,6 +59,25 @@ export async function getAllOptions(requestedKeys = [], { leadId } = {}) {
           [leadId]
         );
         out[key] = rows.map((r) => ({ id: r.id, label: r.label || String(r.id).slice(0, 8) }));
+        return;
+      }
+      if (key === 'lead_id' && clientId) {
+        const leadTable = TABLE_NAMES.leads || 'leads';
+        const leadClient = COLUMN_NAMES.leads?.converted_client_id || 'converted_client_id';
+        const leadCode = COLUMN_NAMES.leads?.project_code || 'project_code';
+        const leadCompany = COLUMN_NAMES.leads?.company_name || 'company_name';
+        const leadContact = COLUMN_NAMES.leads?.contact_name || 'contact_name';
+        const leadCreated = COLUMN_NAMES.leads?.created_at || 'created_at';
+        const rows = await query(
+          `select id, ${leadCode}::text as code, ${leadCompany}::text as company, ${leadContact}::text as contact
+           from public.${leadTable} where ${leadClient}=$1
+           order by ${leadCreated} desc limit 500`,
+          [clientId]
+        );
+        out[key] = rows.map((row) => ({
+          id: row.id,
+          label: [row.code, row.company, row.contact].filter(Boolean).join(' · ') || String(row.id).slice(0, 8),
+        }));
         return;
       }
       const rows = await query(
