@@ -22,7 +22,7 @@ test('las columnas de operaciones y contabilidad usan los nombres reales de Supa
     maintenance_plans: { frequency: 'frecuencia' },
     tickets: { category: 'categoria' },
     profit_distribution_items: { amount: 'monto' },
-    leads: { sales_phase: 'fase_comercial', meeting_date: 'fecha_reunion_comercial', closed_at: 'cerrado_at' },
+    leads: { sales_phase: 'fase_comercial', kanban_position: 'posicion_kanban', meeting_date: 'fecha_reunion_comercial', closed_at: 'cerrado_at' },
     client_service_engagements: { department: 'area', project_id: 'proyecto_id' },
   };
   for (const [entity, fields] of Object.entries(expected)) {

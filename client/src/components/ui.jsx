@@ -1,4 +1,4 @@
-import { Children, isValidElement, lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { Children, forwardRef, isValidElement, lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { X, Loader2, AlertTriangle, CircleHelp } from 'lucide-react';
 const DataTable = lazy(() => import('./DataTable'));
@@ -121,9 +121,9 @@ export function Field({ label, children, hint, required, help = hint || `Indica 
 const inputCls =
   'w-full px-3 py-2 text-sm rounded-lg border border-slate-300 bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#b4ff1e]/20 focus:border-[#b4ff1e] placeholder:text-slate-400';
 
-export function Input(props) {
-  return <input {...props} className={`${inputCls} ${props.className || ''}`} />;
-}
+export const Input = forwardRef(function Input(props, ref) {
+  return <input {...props} ref={ref} className={`${inputCls} ${props.className || ''}`} />;
+});
 
 export function Select({ children, ...props }) {
   return (

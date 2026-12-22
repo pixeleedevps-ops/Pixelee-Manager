@@ -17,10 +17,18 @@ html, body, #root {
   height: 100%;
 }
 
+html { min-width: 320px; overflow-x: clip; }
+
 body {
   font-family: var(--font-sans);
   background-color: var(--pixelee-gray);
   color: #e5e7eb;
+  overflow-x: clip;
+}
+
+:where(a, button, input, select, textarea, [tabindex]):focus-visible {
+  outline: 3px solid #5170ff;
+  outline-offset: 2px;
 }
 
 /* Scrollbars discretas */
@@ -159,6 +167,43 @@ button:disabled { cursor: not-allowed; }
   60% { transform: translateX(-6px); }
   80% { transform: translateX(4px); }
 }
+
+/* Tablero comercial: superficie oscura y un acento legible por cada fase. */
+.commercial-kanban {
+  background: radial-gradient(ellipse at 35% -20%, rgb(180 255 30 / 5%), transparent 58%), #0c0f0c;
+  box-shadow: inset 0 1px rgb(255 255 255 / 3%);
+}
+.kanban-column {
+  background: color-mix(in srgb, var(--phase-accent) 5%, #101310);
+  border-color: var(--phase-border);
+}
+.kanban-column.is-drop-target {
+  background: color-mix(in srgb, var(--phase-accent) 10%, #101310);
+  border-color: var(--phase-accent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--phase-accent) 16%, transparent);
+}
+.kanban-phase-title {
+  color: var(--phase-accent);
+  background: var(--phase-soft);
+}
+.kanban-phase-count {
+  color: var(--phase-accent);
+  background: color-mix(in srgb, var(--phase-accent) 10%, #151815);
+}
+.kanban-card {
+  background: color-mix(in srgb, var(--phase-accent) 10%, #171a17);
+  border-color: color-mix(in srgb, var(--phase-accent) 23%, #282c27);
+  box-shadow: 0 5px 18px rgb(0 0 0 / 20%);
+}
+.kanban-card:hover {
+  border-color: color-mix(in srgb, var(--phase-accent) 48%, #303630);
+  background: color-mix(in srgb, var(--phase-accent) 14%, #171a17);
+}
+.kanban-card:focus-visible {
+  outline: 2px solid var(--phase-accent);
+  outline-offset: 3px;
+}
+
 @media (max-width: 1023px) {
   .login-shell { min-height: calc(100svh - 32px); border-radius: 24px; }
   .login-panel { min-height: calc(100svh - 32px); border-left: 0; }
@@ -316,6 +361,12 @@ button:disabled { cursor: not-allowed; }
 .app-content .text-slate-500 { color: #929b8d !important; }
 .app-content .text-slate-400 { color: #788273 !important; }
 .app-content .text-slate-300 { color: #66705f !important; }
+.commercial-kanban .kanban-card .text-slate-300,
+.commercial-kanban .kanban-column .text-slate-300 { color: #c2cabd !important; }
+.commercial-kanban .kanban-card .text-slate-400,
+.commercial-kanban .kanban-column .text-slate-400 { color: #a5aea0 !important; }
+.commercial-kanban .kanban-card .text-slate-500,
+.commercial-kanban .kanban-column .text-slate-500 { color: #929c8e !important; }
 .app-content [class~="bg-slate-50"], .app-content [class~="bg-slate-50/70"], .app-content [class~="bg-slate-100"] { background-color: #191d17 !important; }
 .app-content [class~="border-slate-200"], .app-content [class~="border-slate-300"] { border-color: #30372d !important; }
 .app-content [class~="divide-slate-100"] > :not([hidden]) ~ :not([hidden]) { border-color: #262c24 !important; }

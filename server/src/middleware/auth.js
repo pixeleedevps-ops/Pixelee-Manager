@@ -57,7 +57,8 @@ export const PERMISSIONS = {
 
 export const ROLE_LABELS = {
   administrador: 'Administrador',
-  direccion: 'Gerencia',
+  gerencia: 'Gerencia general',
+  direccion: 'Dirección',
   finanzas: 'Contabilidad',
   desarrollo: 'Desarrollo',
   comercial: 'Comercial',
@@ -94,6 +95,7 @@ export function permissionsFor(role) {
 
 export const ALL_PERMISSIONS = [
   'dashboard.view', 'clients.view', 'clients.manage',
+  'work.view', 'work.manage',
   'sales.view', 'sales.manage',
   'services.view', 'services.manage',
   'marketing.view', 'marketing.manage',
