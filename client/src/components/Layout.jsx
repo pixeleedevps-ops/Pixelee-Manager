@@ -7,6 +7,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { ROLE_LABELS } from '../lib/format';
 import QuickCreate from './QuickCreate';
+import GlobalSearch from './GlobalSearch';
 
 const NAV = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard, perm: 'dashboard.view', end: true },
@@ -24,8 +25,7 @@ const NAV = [
 export default function Layout() {
   const { user, logout, can, permissions } = useAuth();
   const navigate = useNavigate();
-  const [open, setOpen] = useState(false);
-  const [expanded, setExpanded] = useState(false);
+  const [sidebarVisible, setSidebarVisible] = useState(false);
   // Los módulos principales siempre se muestran en la navegación. El servidor
   // valida permisos en las rutas/API; el menú no debe desaparecer si una
   // sesión antigua quedó sin la lista de permisos almacenada en el cliente.
@@ -55,7 +55,7 @@ export default function Layout() {
             key={item.to}
             to={item.to}
             end={item.end}
-            onClick={() => setOpen(false)}
+            onClick={() => setSidebarVisible(false)}
             title={compact ? item.label : undefined}
             className={({ isActive }) =>
               `flex items-center border-l-2 ${compact ? 'justify-center' : 'gap-3'} px-3 py-2.5 rounded-r-xl rounded-l-md text-sm font-medium transition ${
@@ -90,17 +90,17 @@ export default function Layout() {
 
   return (
     <div className="app-shell min-h-screen flex bg-[#f3f5f8]">
-      <aside className={`hidden lg:flex shrink-0 bg-[#09090b] flex-col fixed inset-y-0 z-40 transition-[width] duration-200 ${expanded ? 'w-60' : 'w-[76px]'}`}>{sidebar(!expanded)}</aside>
-      {open && (
+      {sidebarVisible && <aside id="admin-sidebar" className="hidden lg:flex w-60 shrink-0 bg-[#09090b] flex-col fixed inset-y-0 z-40 transition-transform duration-200">{sidebar()}</aside>}
+      {sidebarVisible && (
         <div className="fixed inset-0 z-40 lg:hidden">
-          <div className="absolute inset-0 bg-slate-900/60" onClick={() => setOpen(false)} />
-          <aside className="absolute inset-y-0 left-0 w-64 bg-[#09090b]">{sidebar()}</aside>
+          <div className="absolute inset-0 bg-slate-900/60" onClick={() => setSidebarVisible(false)} />
+          <aside id="admin-sidebar-mobile" className="absolute inset-y-0 left-0 w-64 bg-[#09090b]">{sidebar()}</aside>
         </div>
       )}
-      <div className={`flex-1 flex flex-col min-w-0 transition-[margin] duration-200 ${expanded ? 'lg:ml-60' : 'lg:ml-[76px]'}`}>
+      <div className={`flex-1 flex flex-col min-w-0 transition-[margin] duration-200 ${sidebarVisible ? 'lg:ml-60' : 'lg:ml-0'}`}>
         <header className="app-header sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200 px-4 sm:px-6 py-3 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <button className="p-2 rounded-xl hover:bg-slate-100 text-slate-600" onClick={() => window.innerWidth >= 1024 ? setExpanded((v) => !v) : setOpen(true)} aria-label="Abrir o cerrar menú" title="Menú">
+            <button className="p-2 rounded-xl hover:bg-slate-100 text-slate-600" onClick={() => setSidebarVisible((visible) => !visible)} aria-label={sidebarVisible ? 'Ocultar menú lateral' : 'Mostrar menú lateral'} aria-expanded={sidebarVisible} title={sidebarVisible ? 'Ocultar menú' : 'Mostrar menú'}>
               <Menu size={19} />
             </button>
             <div>
@@ -109,6 +109,7 @@ export default function Layout() {
             </div>
           </div>
           <div className="flex items-center gap-3">
+            <GlobalSearch />
             <QuickCreate />
             <div className="hidden sm:flex items-center gap-2 text-xs text-slate-500 bg-slate-100 px-3 py-1.5 rounded-full">
               <span className="w-2 h-2 rounded-full bg-emerald-500" />

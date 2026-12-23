@@ -100,7 +100,9 @@ export async function api(path, { method = 'GET', body, rawBody, contentType, ex
       else if (res.status === 401) message = 'Sesión expirada. Inicia sesión de nuevo.';
       else message = `Error inesperado (${res.status}).`;
     }
-    throw new ApiError(message, res.status, { ...data?.details, retryAfter: data?.retryAfter }, data?.code, data?.requestId);
+    const details = Array.isArray(data?.details) ? [...data.details] : { ...(data?.details || {}) };
+    if (data?.retryAfter !== undefined) details.retryAfter = data.retryAfter;
+    throw new ApiError(message, res.status, details, data?.code, data?.requestId);
   }
   return data;
 }

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createApp } from '../src/app.js';
 import { CATALOG, ENTITIES, publicSchema } from '../src/services/catalog.js';
 import { normalize } from '../src/services/crud.js';
-import { can } from '../src/middleware/auth.js';
+import { can, PERMISSIONS, ROLE_LABELS, permissionsFor, requirePermission } from '../src/middleware/auth.js';
 
 let server;
 let base;
@@ -15,6 +15,7 @@ test.before(async () => {
 });
 
 test.after(async () => {
+  server.closeAllConnections?.();
   await new Promise((r) => server.close(r));
 });
 
@@ -81,6 +82,7 @@ test('el catálogo cubre las tablas del esquema y la nueva ejecución de servici
 test('el flujo comercial expone fases y campos de reunión, cierre y traspaso', () => {
   const lead = publicSchema('leads');
   assert.equal(lead.fields.sales_phase.label, 'Fase comercial');
+  assert.equal(lead.fields.kanban_position.label, 'Orden en Kanban');
   assert.equal(lead.fields.meeting_date.label, 'Fecha y hora de reunión');
   assert.equal(lead.fields.meeting_summary.label, 'Resumen de reunión');
   assert.equal(lead.fields.approximate_budget.label, 'Presupuesto aproximado');
@@ -97,6 +99,33 @@ test('los permisos mantienen aislados Comercial, Marketing y ejecución', () => 
   assert.equal(can('marketing', 'sales.view'), false);
   assert.equal(can('desarrollo', 'services.view'), true);
   assert.equal(can('soporte', 'services.view'), true);
+});
+
+test('cada permiso de ruta rechaza con 403 a todos los perfiles sin acceso', () => {
+  const permissions = [...new Set(Object.values(PERMISSIONS).flat().filter((permission) => permission !== '*'))];
+  for (const role of Object.keys(PERMISSIONS)) {
+    for (const permission of permissions) {
+      const req = { user: { role }, perms: permissionsFor(role) };
+      let status = 200;
+      let nextError;
+      const res = { status(code) { status = code; return this; } };
+      requirePermission(permission)(req, res, (error) => { nextError = error; });
+      if (can(role, permission)) {
+        assert.equal(nextError, undefined, `${role} debe pasar ${permission}`);
+        assert.equal(status, 200);
+      } else {
+        assert.equal(nextError?.status, 403, `${role} debe recibir 403 para ${permission}`);
+      }
+    }
+  }
+});
+
+test('gerencia general conserva acceso global y Dirección tiene etiqueta y permisos propios', () => {
+  assert.equal(ROLE_LABELS.gerencia, 'Gerencia general');
+  assert.equal(ROLE_LABELS.direccion, 'Dirección');
+  assert.equal(can('gerencia', 'users.manage'), true);
+  assert.equal(can('direccion', 'users.manage'), false);
+  assert.equal(can('direccion', 'management.manage'), true);
 });
 
 test('el formulario de servicios incluye Proyecto para validar la regla de Desarrollo', () => {
@@ -117,6 +146,10 @@ test('los campos del catálogo no incluyen columnas autogeneradas', () => {
       }
     }
   }
+});
+
+test('las cotizaciones no se pueden borrar para conservar el historial de versiones', () => {
+  assert.equal(publicSchema('quotes').deletable, false);
 });
 
 test('normalize aplica whitelist: descarta campos que no existen en la BD', () => {
@@ -149,6 +182,11 @@ test('normalize convierte fechas, booleanos y números', () => {
   assert.equal(out.auto_renew, true);
   assert.equal(out.renewal_cost, 150.5);
   assert.equal(out.registration_date, '2026-01-15');
+});
+
+test('el orden Kanban se normaliza como entero y no admite posiciones negativas', () => {
+  assert.equal(normalize('leads', { kanban_position: '3' }, { partial: true }).kanban_position, 3);
+  assert.throws(() => normalize('leads', { kanban_position: -1 }, { partial: true }), /posición del Kanban no puede ser negativa/i);
 });
 
 test('entidades de solo lectura no son editables', () => {

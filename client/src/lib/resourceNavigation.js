@@ -24,6 +24,7 @@ export const RESOURCE_LOCATIONS = {
   campaigns: { path: '/marketing', section: 'campaigns' },
   campaign_metrics: { path: '/marketing', section: 'metrics' },
   leads: { path: '/comercial', section: 'opportunities' },
+  follow_ups: { path: '/comercial', section: 'followups' },
   domains: { path: '/operaciones', section: 'domains' },
   hosting_accounts: { path: '/operaciones', section: 'hosting' },
   websites: { path: '/operaciones', section: 'websites' },

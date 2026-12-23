@@ -18,7 +18,9 @@ import assert from 'node:assert/strict';
 import pg from 'pg';
 
 const TOKEN = process.env.TEST_API_TOKEN;
-const hasDb = !!process.env.DATABASE_URL;
+// Tests con escrituras solo corren contra una base de pruebas cuando el operador
+// confirma explícitamente el entorno; nunca se conectan a un .env real por defecto.
+const hasDb = process.env.RUN_SUPABASE_INTEGRATION_TESTS === 'true' && !!process.env.DATABASE_URL;
 const { createApp } = await import('../src/app.js');
 const { CATALOG } = await import('../src/services/catalog.js');
 const { TABLE_NAMES, COLUMN_NAMES } = await import('../src/db.js');
@@ -26,6 +28,7 @@ const { config } = await import('../src/config.js');
 
 let server, base, pool;
 const created = []; // { entity, id } en orden de creación
+const generatedContractIds = [];
 
 const req = async (path, opts = {}) => {
   const r = await fetch(`${base}${path}`, {
@@ -62,6 +65,33 @@ test.before(async () => {
 
 test.after(async () => {
   if (!hasDb) return;
+  const commercialLeadIds = created.filter(({ entity }) => entity === 'leads').map(({ id }) => id);
+  if (commercialLeadIds.length) {
+    const clientIds = await pool.query('select distinct cliente_convertido_id as id from public.prospectos where id=any($1::uuid[]) and cliente_convertido_id is not null', [commercialLeadIds]);
+    const projectIds = await pool.query('select id from public.proyectos where prospecto_id=any($1::uuid[])', [commercialLeadIds]);
+    const ids = projectIds.rows.map(({ id }) => id);
+    if (ids.length) {
+      await pool.query('delete from public.pagos where proyecto_id=any($1::uuid[])', [ids]);
+      await pool.query('delete from public.facturas where proyecto_id=any($1::uuid[])', [ids]);
+      await pool.query('delete from public.servicios_cliente where proyecto_id=any($1::uuid[]) or prospecto_id=any($2::uuid[])', [ids, commercialLeadIds]);
+      await pool.query('delete from public.proyectos where id=any($1::uuid[])', [ids]);
+    } else {
+      await pool.query('delete from public.servicios_cliente where prospecto_id=any($1::uuid[])', [commercialLeadIds]);
+    }
+    await pool.query('delete from public.contratos_generados where prospecto_id=any($1::uuid[])', [commercialLeadIds]);
+    await pool.query('delete from public.seguimientos where prospecto_id=any($1::uuid[])', [commercialLeadIds]);
+    await pool.query('delete from public.detalle_cotizaciones where cotizacion_id in (select id from public.cotizaciones where prospecto_id=any($1::uuid[]))', [commercialLeadIds]);
+    await pool.query('delete from public.cotizaciones where prospecto_id=any($1::uuid[])', [commercialLeadIds]);
+    await pool.query('delete from public.prospectos where id=any($1::uuid[])', [commercialLeadIds]);
+    const commercialClientIds = clientIds.rows.map(({ id }) => id);
+    if (commercialClientIds.length) {
+      await pool.query('delete from public.contactos where cliente_id=any($1::uuid[])', [commercialClientIds]);
+      await pool.query('delete from public.clientes where id=any($1::uuid[])', [commercialClientIds]);
+    }
+  }
+  for (const contractId of generatedContractIds) {
+    try { await pool.query('delete from public.contratos_generados where id=$1', [contractId]); } catch { /* cleanup continues */ }
+  }
   // Limpieza en orden inverso para respetar las FK.
   for (const { entity, id } of [...created].reverse()) {
     try { await del(entity, id); } catch { /* ya eliminado por cascade */ }
@@ -278,27 +308,52 @@ test('validaciones: campos obligatorios y entidades de solo lectura', { skip: !h
   assert.equal(nf.status, 404);
 });
 
-test('Comercial: exige las seis fases y entrega a Marketing, Desarrollo y ambos equipos', { skip: !hasDb }, async () => {
+test('Comercial: cotización aceptada abre Contrato y una entrega concurrente crea un solo proyecto', { skip: !hasDb }, async () => {
+  const assignee = await pool.query('select id from public.perfiles where is_active=true order by fecha_creacion limit 1');
+  assert.ok(assignee.rows[0], 'la base de pruebas debe tener un perfil activo para asignar seguimientos');
   for (const areas of [['Marketing'], ['Desarrollo'], ['Marketing', 'Desarrollo']]) {
     const suffix = randomUUID().slice(0, 8);
-    const lead = await must('leads', { contact_name: `Lead ${suffix}`, company_name: `Empresa ${suffix}`, status: 'nuevo', interest: 'Sitio / pauta', estimated_value: 2000, clientProfile: { client_type: 'empresa', document_type: 'NIT', document_number: `900${Date.now()}${suffix.replace(/\D/g, '').slice(-4)}` } });
+    const lead = await must('leads', { contact_name: `Lead ${suffix}`, company_name: `Empresa ${suffix}`, status: 'nuevo', assigned_to: assignee.rows[0].id, interest: 'Sitio / pauta', estimated_value: 2000, clientProfile: { client_type: 'empresa', document_type: 'NIT', document_number: `900${Date.now()}${suffix.replace(/\D/g, '').slice(-4)}` } });
+    const initialFollowUp = await pool.query(`select id, asignado_a, fecha_seguimiento, descripcion
+      from public.seguimientos where prospecto_id=$1 and estado='pendiente'`, [lead.id]);
+    assert.equal(initialFollowUp.rowCount, 1);
+    assert.equal(initialFollowUp.rows[0].asignado_a, assignee.rows[0].id);
+    assert.ok(initialFollowUp.rows[0].fecha_seguimiento && initialFollowUp.rows[0].descripcion);
+    await pool.query("update public.seguimientos set fecha_seguimiento=now()-interval '1 day' where id=$1", [initialFollowUp.rows[0].id]);
+    const blockedWithoutNextAction = await put('leads', lead.id, { sales_phase: 'contacto_calificacion' });
+    assert.equal(blockedWithoutNextAction.status, 400);
+    assert.match(blockedWithoutNextAction.body.error, /próximo paso/i);
+    await pool.query("update public.seguimientos set fecha_seguimiento=now()+interval '1 day' where id=$1", [initialFollowUp.rows[0].id]);
     const phase2 = await put('leads', lead.id, { sales_phase: 'contacto_calificacion' });
     assert.equal(phase2.status, 200);
     const phase3 = await put('leads', lead.id, { sales_phase: 'alcance_definido', meeting_date: '2026-12-03T10:00', meeting_summary: 'Necesidad, presupuesto y decisor confirmados.', interest: 'Servicio digital', estimated_value: 2000, approximate_budget: 2000, estimated_timeline: 'Inicio en enero', decision_maker: 'Persona de prueba' });
     assert.equal(phase3.status, 200);
-    const quote = await must('quotes', { lead_id: lead.id, quote_number: `Q-${suffix}`, subtotal: 2000, total_amount: 2000, status: 'aceptada' });
-    const phase4 = await put('leads', lead.id, { sales_phase: 'propuesta_aprobada', destination_areas: areas, agreed_scope: 'Alcance de prueba acordado.', accepted_quote_id: quote.id });
-    assert.equal(phase4.status, 200);
-    const phase5 = await put('leads', lead.id, { sales_phase: 'contrato_firmado', contract_amount: 2000, contract_url: 'https://drive.google.com/contrato-prueba', contract_sent_at: '2026-12-02T09:00', contract_signed_at: '2026-12-02T10:00' });
+    const quote = await must('quotes', { lead_id: lead.id, quote_number: `Q-${suffix}`, subtotal: 2000, total_amount: 2000, status: 'enviada' });
+    assert.equal(quote.quote_number, `${lead.project_code}-v1`);
+    const secondQuote = await must('quotes', { lead_id: lead.id, quote_number: `Q2-${suffix}`, subtotal: 2000, total_amount: 2000, status: 'borrador' });
+    assert.equal(secondQuote.quote_number, `${lead.project_code}-v2`);
+    const accepted = await put('quotes', quote.id, { status: 'aceptada' });
+    assert.equal(accepted.status, 200, JSON.stringify(accepted.body));
+    const autoPhase = await pool.query('select fase_comercial, cotizacion_aprobada_id from public.prospectos where id=$1', [lead.id]);
+    assert.equal(autoPhase.rows[0].fase_comercial, 'contrato_firmado');
+    assert.equal(autoPhase.rows[0].cotizacion_aprobada_id, quote.id);
+    const contract = await pool.query(`insert into public.contratos_generados (cliente_id, prospecto_id, servicio, datos_contrato, archivo_firmado)
+      values ($1,$2,'Pauta de Redes','{"test":true}'::jsonb,$3) returning id`, [lead.converted_client_id, lead.id, `test/${suffix}/firmado.pdf`]);
+    generatedContractIds.push(contract.rows[0].id);
+    const phase5 = await put('leads', lead.id, { contract_amount: 2000, contract_url: `test/${suffix}/firmado.pdf`, contract_sent_at: '2026-12-02T09:00', contract_signed_at: '2026-12-02T10:00' });
     assert.equal(phase5.status, 200);
-    const phase6 = await put('leads', lead.id, { sales_phase: 'anticipo_confirmado', deposit_percentage: 50, deposit_received: 1000, deposit_confirmed_at: '2026-12-02T11:00', deposit_receipt_url: 'https://drive.google.com/anticipo-prueba' });
-    assert.equal(phase6.status, 200);
     const won = await put('leads', lead.id, { status: 'ganado' });
     assert.equal(won.status, 200, JSON.stringify(won.body));
-    assert.equal(won.body.item.sales_phase, 'ganado');
-    assert.ok(won.body.item.converted_client_id);
-    assert.ok(won.body.item.handed_off_at);
-    created.push({ entity: 'clients', id: won.body.item.converted_client_id });
+    const phase6 = await put('leads', lead.id, { sales_phase: 'anticipo_confirmado', destination_areas: areas, agreed_scope: 'Alcance de prueba acordado.', deposit_percentage: 50, deposit_received: 1000, deposit_confirmed_at: '2026-12-02T11:00', deposit_receipt_url: 'https://drive.google.com/anticipo-prueba' });
+    assert.equal(phase6.status, 200);
+    const handoffPath = `/api/commercial/opportunities/${lead.id}/handoff`;
+    const handoffs = await Promise.all([req(handoffPath, { method: 'POST' }), req(handoffPath, { method: 'POST' })]);
+    assert.ok(handoffs.every((result) => result.status === 200), JSON.stringify(handoffs));
+    assert.equal(handoffs.filter((result) => !result.body.item.already_completed).length, 1);
+    const finalLead = (await req(`/api/resources/leads/${lead.id}`)).body.item;
+    assert.equal(finalLead.sales_phase, 'anticipo_confirmado');
+    assert.ok(finalLead.handed_off_at);
+    created.push({ entity: 'clients', id: finalLead.converted_client_id });
     const services = await pool.query('select id, area, proyecto_id from public.servicios_cliente where prospecto_id=$1', [lead.id]);
     assert.equal(services.rowCount, areas.length);
     assert.deepEqual(new Set(services.rows.map((row) => row.area)), new Set(areas));
@@ -309,5 +364,31 @@ test('Comercial: exige las seis fases y entrega a Marketing, Desarrollo y ambos 
         created.push({ entity: 'projects', id: row.proyecto_id });
       } else assert.equal(row.proyecto_id, null, 'Marketing no requiere proyecto de desarrollo');
     }
+    const project = await pool.query('select id from public.proyectos where prospecto_id=$1', [lead.id]);
+    assert.equal(project.rowCount, 1, 'la entrega concurrente debe crear un solo proyecto');
+    const invoices = await pool.query('select id from public.facturas where proyecto_id=$1', [project.rows[0].id]);
+    const payments = await pool.query('select id from public.pagos where proyecto_id=$1', [project.rows[0].id]);
+    assert.equal(invoices.rowCount, 1);
+    assert.equal(payments.rowCount, 1);
+    created.push({ entity: 'projects', id: project.rows[0].id });
   }
+});
+
+test('Comercial: se puede perder en fases previas, exige motivo y permite reabrir', { skip: !hasDb }, async () => {
+  const suffix = randomUUID().slice(0, 8);
+  const lead = await must('leads', {
+    contact_name: `Lead cierre ${suffix}`, company_name: `Empresa cierre ${suffix}`, status: 'nuevo',
+    clientProfile: { client_type: 'empresa', document_type: 'NIT', document_number: `900${Date.now()}${suffix.replace(/\D/g, '').slice(-4)}` },
+  });
+  const noReason = await put('leads', lead.id, { status: 'perdido' });
+  assert.equal(noReason.status, 400);
+  assert.match(noReason.body.error, /motivo/i);
+  const lost = await put('leads', lead.id, { status: 'perdido', loss_reason: 'Prueba de motivo' });
+  assert.equal(lost.status, 200, JSON.stringify(lost.body));
+  assert.equal(lost.body.item.status, 'perdido');
+  assert.ok(lost.body.item.closed_at);
+  const reopened = await put('leads', lead.id, { status: 'nuevo' });
+  assert.equal(reopened.status, 200, JSON.stringify(reopened.body));
+  assert.equal(reopened.body.item.status, 'nuevo');
+  assert.equal(reopened.body.item.closed_at, null);
 });

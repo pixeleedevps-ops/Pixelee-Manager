@@ -36,7 +36,7 @@ export async function getOptions(req, res) {
 
 export async function findClientsByIdentification(req, res) {
   if (!canAccessCommercial(req.user.role)) return deny(res, 'commercial.view');
-  const items = await crud.findClientsByIdentification(req.query.document_type || '', req.query.document_number || '');
+  const items = await crud.findClientsByIdentification(req.query.document_type || '', req.query.document_number || '', req.query.q || '');
   return res.json({ items });
 }
 

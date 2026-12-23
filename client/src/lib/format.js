@@ -91,7 +91,7 @@ export const LABELS = {
   aplicada: 'Aplicada', pendiente_: 'Pendiente', pagado: 'Pagado', anulado: 'Anulado',
   aprobada: 'Aprobada', pagada_: 'Pagada', anulada_: 'Anulada',
   // roles
-  administrador: 'Administrador', direccion: 'Gerencia', comercial: 'Comercial', marketing: 'Marketing',
+  administrador: 'Administrador', gerencia: 'Gerencia general', direccion: 'Dirección', comercial: 'Comercial', marketing: 'Marketing',
   desarrollo: 'Desarrollo', finanzas: 'Contabilidad', soporte: 'Soporte',
 };
 
@@ -109,7 +109,8 @@ export const isMoneyField = (name) =>
 
 export const ROLE_LABELS = {
   administrador: 'Administrador',
-  direccion: 'Gerencia',
+  gerencia: 'Gerencia general',
+  direccion: 'Dirección',
   finanzas: 'Contabilidad',
   desarrollo: 'Desarrollo',
   comercial: 'Comercial',

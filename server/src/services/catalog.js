@@ -215,7 +215,7 @@ export const CATALOG = {
   // ── CONTABILIDAD ──────────────────────────────────────────────────────────
   quotes: {
     table: 'quotes', label: 'Cotizaciones', icon: 'FileSpreadsheet', module: 'Comercial',
-    view: 'sales.view', manage: 'sales.manage',
+    view: 'sales.view', manage: 'sales.manage', deletable: false,
     search: ['quote_number', 'notes'], filters: { client_id: 'client_id', lead_id: 'lead_id', status: 'status' },
     order: 'issue_date desc, created_at desc',
     fields: {
@@ -355,7 +355,7 @@ export const CATALOG = {
   },
   leads: {
     table: 'leads', label: 'Prospectos', icon: 'Target', module: 'Comercial',
-    view: 'sales.view', manage: 'sales.manage', deletable: false,
+    view: 'sales.view', manage: 'sales.manage', deletable: true,
     search: ['company_name', 'contact_name', 'email', 'phone', 'source'],
     filters: { status: 'status', sales_phase: 'sales_phase', source: 'source', assigned_to: 'assigned_to', converted_client_id: 'converted_client_id', handed_off_at: 'handed_off_at' }, order: 'created_at desc',
     fields: {
@@ -364,7 +364,7 @@ export const CATALOG = {
       source: S('¿Cómo llegó este prospecto?'), interest: S('Servicio solicitado o necesidad del cliente'), project_code: S('ID del proyecto'),
       approximate_budget: N('Presupuesto aproximado'), estimated_timeline: S('Plazo estimado'), decision_maker: S('Persona que decide'),
       status: E('Estado comercial', LEAD_STATUS),
-      sales_phase: E('Fase comercial', SALES_PHASE), destination_areas: A('Áreas de entrega', ['Marketing', 'Desarrollo', 'Operaciones']),
+      sales_phase: E('Fase comercial', SALES_PHASE), kanban_position: I('Orden en Kanban'), destination_areas: A('Áreas de entrega', ['Marketing', 'Desarrollo', 'Operaciones']),
       meeting_date: DT('Fecha y hora de reunión'), meeting_summary: S('Resumen de reunión'),
       agreed_scope: S('Alcance acordado'), accepted_quote_id: U('Cotización aceptada (automática)'),
       contract_amount: N('Valor del contrato'), contract_url: S('Contrato firmado (enlace)'),
@@ -391,7 +391,7 @@ export const CATALOG = {
   client_service_engagements: {
     table: 'client_service_engagements', label: 'Servicios activos de clientes', icon: 'BriefcaseBusiness', module: 'Operaciones',
     view: 'services.view', manage: 'services.manage',
-    search: ['service_name', 'scope', 'notes'], filters: { client_id: 'client_id', department: 'department', status: 'status' }, order: 'created_at desc',
+    search: ['service_name', 'scope', 'notes'], filters: { client_id: 'client_id', department: 'department', status: 'status', assigned_to: 'assigned_to' }, order: 'created_at desc',
     auto: { created_by: 'user.id' },
     fields: {
       client_id: UR('Cliente'), lead_id: U('Oportunidad comercial'), service_id: U('Servicio del catálogo'), project_id: U('Proyecto de Desarrollo'),
